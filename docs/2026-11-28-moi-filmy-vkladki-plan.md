@@ -52,14 +52,14 @@
 
 ### Задача 1: Ветка
 
-- [ ] **Шаг 1: Завести ветку**
+- [x] **Шаг 1: Завести ветку**
 
 ```bash
 cd /Users/a1/Documents/BurningHouse/Movies
 git checkout -b my-movies-tabs
 ```
 
-- [ ] **Шаг 2: Закоммитить дизайн-док и этот план**
+- [x] **Шаг 2: Закоммитить дизайн-док и этот план**
 
 ```bash
 git add docs/
@@ -92,7 +92,7 @@ git commit -m "docs: дизайн и план вкладок «Мои фильм
   `#profileMyListEmpty`, `#profileMyListMoreBtn`, `#profileMyListDrawBtn`,
   `#myListDrawRow`.
 
-- [ ] **Шаг 1: Собрать секцию `#myMoviesView` в `index.html`**
+- [x] **Шаг 1: Собрать секцию `#myMoviesView` в `index.html`**
 
 Удалить три старые секции, на месте `#profileView` поставить одну. Id
 контейнеров и `select`-ов сохранить прежними — на них держится код рендера.
@@ -137,7 +137,7 @@ git commit -m "docs: дизайн и план вкладок «Мои фильм
 `.watched-controls` уже прижата к правому краю (`justify-content:flex-end`),
 своего CSS не нужно.
 
-- [ ] **Шаг 2: Переписать рендер в `assets/app.js`**
+- [x] **Шаг 2: Переписать рендер в `assets/app.js`**
 
 Заменить `showProfile`/`showWatched`/`showMyList` одной функцией
 `showMyMovies(tab)`. Что она делает:
@@ -164,7 +164,7 @@ git commit -m "docs: дизайн и план вкладок «Мои фильм
 аргументом, становится `() => showMyMovies("watched")` /
 `() => showMyMovies("list")`.
 
-- [ ] **Шаг 3: Починить роутер и остальные ссылки**
+- [x] **Шаг 3: Починить роутер и остальные ссылки**
 
 - `showOnly` (стр. 237): в списке секций `"profileView"`, `"watchedView"`,
   `"myListView"` → одна `"myMoviesView"`.
@@ -178,7 +178,7 @@ git commit -m "docs: дизайн и план вкладок «Мои фильм
   не трогать.
 - `showMyListDraw` ссылается на `#/my-list` в `drawBack` — остаётся как есть.
 
-- [ ] **Шаг 4: Проверить, что ничего не осталось от старых секций**
+- [x] **Шаг 4: Проверить, что ничего не осталось от старых секций**
 
 ```bash
 cd /Users/a1/Documents/BurningHouse/Movies && node --check assets/app.js && grep -n 'profileView\|watchedView\|myListView\|showProfile\|profileWatched\|profileMyList\|myListDrawRow\|PROFILE_PREVIEW_LIMIT' index.html assets/app.js
@@ -188,7 +188,7 @@ cd /Users/a1/Documents/BurningHouse/Movies && node --check assets/app.js && grep
 `PROFILE_PREVIEW_LIMIT` в публичном профиле (`showPublicProfile` /
 `renderPublicPreviewSection`) и `publicProfileView` — всё остальное пусто.
 
-- [ ] **Шаг 5: Проверить в браузере**
+- [x] **Шаг 5: Проверить в браузере**
 
 ```bash
 cd /Users/a1/Documents/BurningHouse/Movies && node dev.mjs
@@ -202,7 +202,7 @@ cd /Users/a1/Documents/BurningHouse/Movies && node dev.mjs
 контролы спрятаны (п. 4 из «на что смотреть»); «Крутить» появляется от двух
 фильмов и уводит на `#/my-list/draw`, откуда «← Мой список» возвращает.
 
-- [ ] **Шаг 6: Коммит**
+- [x] **Шаг 6: Коммит**
 
 ```bash
 git add index.html assets/app.js && git commit -m "Merge my-movies hub, watched and my-list into one tabbed view"
@@ -223,7 +223,7 @@ git add index.html assets/app.js && git commit -m "Merge my-movies hub, watched 
   `onClick()` и сразу убирает снек.
 - Все существующие вызовы `snack(text)` остаются рабочими без правок.
 
-- [ ] **Шаг 1: Разметка снека внутри `snack()`**
+- [x] **Шаг 1: Разметка снека внутри `snack()`**
 
 Сейчас функция пишет `s.textContent = text` — заменить на сборку двух
 узлов (`<span>` с текстом и, если передан `action`, `<button class="snack-action">`).
@@ -233,14 +233,14 @@ git add index.html assets/app.js && git commit -m "Merge my-movies hub, watched 
 переиспользовать; при повторном вызове старый снек со своим действием
 затирается новым (п. 5 из «на что смотреть»).
 
-- [ ] **Шаг 2: Стиль `.snack-action`**
+- [x] **Шаг 2: Стиль `.snack-action`**
 
 В секции `/* ===== SNACKBAR ===== */`: инлайновая кнопка на
 `--md-sys-color-inverse-primary` без фона и рамки, с левым отступом от
 текста; `#snack` получает `display:flex; align-items:center; gap`.
 Комментарием зафиксировать, почему `pointer-events` стал переменным.
 
-- [ ] **Шаг 3: Проверить**
+- [x] **Шаг 3: Проверить**
 
 ```bash
 cd /Users/a1/Documents/BurningHouse/Movies && node --check assets/app.js
@@ -250,7 +250,7 @@ cd /Users/a1/Documents/BurningHouse/Movies && node --check assets/app.js
 «Отметить просмотренным» в меню плитки) показывает снек как раньше и не
 мешает кликать под ним.
 
-- [ ] **Шаг 4: Коммит**
+- [x] **Шаг 4: Коммит**
 
 ```bash
 git add assets/app.js assets/styles.css && git commit -m "Add optional action button to snackbar"
@@ -274,7 +274,7 @@ git add assets/app.js assets/styles.css && git commit -m "Add optional action bu
   `onMarked` необязателен — зовётся после успешной отметки и после отмены
   (перерисовать меню плитки на месте).
 
-- [ ] **Шаг 1: Написать `openAndMarkWatched(mv, onMarked)`**
+- [x] **Шаг 1: Написать `openAndMarkWatched(mv, onMarked)`**
 
 Рядом с `kinopoiskCxUrl` / `PLAY_ICON`. Порядок и правила:
 
@@ -297,7 +297,7 @@ git add assets/app.js assets/styles.css && git commit -m "Add optional action bu
 7. Всё сетевое — внутри `act()`, чтобы отказ показывался человеку и не ронял
    приложение; при отказе `mv.watched` не трогать.
 
-- [ ] **Шаг 2: Подключить к трём кнопкам**
+- [x] **Шаг 2: Подключить к трём кнопкам**
 
 - `renderMovieTile` (1003): `watchBtn.onclick` → `e.stopPropagation();`
   `openAndMarkWatched(mv, rerenderTileMenu)`. Меню плитки собирается
@@ -312,7 +312,7 @@ git add assets/app.js assets/styles.css && git commit -m "Add optional action bu
 - `showDrawResult` (3209): `#drawKpBtn` → `openAndMarkWatched(mv)`. Кнопку
   «Отметить просмотренным» рядом оставить.
 
-- [ ] **Шаг 3: Проверить**
+- [x] **Шаг 3: Проверить**
 
 ```bash
 cd /Users/a1/Documents/BurningHouse/Movies && node --check assets/app.js
@@ -329,7 +329,7 @@ cd /Users/a1/Documents/BurningHouse/Movies && node --check assets/app.js
 аккаунта и нажать плей на витрине: вкладка открывается, на вход не уводит,
 в сеть ничего не уходит (вкладка Network).
 
-- [ ] **Шаг 4: Коммит**
+- [x] **Шаг 4: Коммит**
 
 ```bash
 git add assets/app.js && git commit -m "Mark a movie watched when «Смотреть» is pressed, with undo"
