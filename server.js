@@ -584,6 +584,24 @@ const stmt = {
            mv.title AS title, mv.year AS year, mv.poster_url AS poster_url
       FROM room_movies rm JOIN movies mv ON mv.kinopoisk_id = rm.kinopoisk_id
      WHERE rm.room_id = ? AND rm.status = 'queued'`),
+  // Неоценённое для виджета в углу (GET /api/unrated). Своя пара запросов, а
+  // НЕ фильтр поверх watchedList: тот отдаёт mv.* целиком и гонит через
+  // moviePayload описание, актёров, страны и режиссёра на каждый фильм, а
+  // виджету нужны пять полей. На длинной истории разница заметная, а ходит
+  // он на каждой загрузке страницы.
+  // Порядок watched_at DESC: честно оценить можно то, что помнишь, и
+  // недавние же чаще всего оказываются случайными авто-отметками с кнопки
+  // «Смотреть».
+  unratedList: db.prepare(`
+    SELECT mm.kinopoisk_id, mv.title, mv.year, mv.poster_url, mv.genres
+      FROM movie_marks mm JOIN movies mv ON mv.kinopoisk_id = mm.kinopoisk_id
+     WHERE mm.user_id = ? AND mm.watched = 1 AND mm.score IS NULL
+     ORDER BY mm.watched_at DESC
+     LIMIT ?`),
+  unratedCount: db.prepare(`
+    SELECT COUNT(*) AS n FROM movie_marks
+     WHERE user_id = ? AND watched = 1 AND score IS NULL`),
+
   // Кандидаты розыгрыша по личному списку (POST /my-list/draw) — тот же
   // принцип, что у queuedMovies выше, но без веса: у personal_list его
   // просто нет как понятия (весами там пока никто не просил управлять),
@@ -2540,6 +2558,26 @@ async function api(req, res, seg, user, query) {
       return json(res, 200, { mark: markPayload(stmt.markGet.get(user.id, kpId)) });
     }
     return json(res, 405, { error: "method not allowed" });
+  }
+
+  // ── просмотренное без оценки (виджет в углу) ─────────────────
+  // В isPublicGetRoute НЕ добавлен намеренно: это личные данные, аноним сюда
+  // не ходит — и сам виджет ему не показывается (см. syncRateWidget в app.js).
+  if (seg.length === 2 && seg[1] === "unrated") {
+    if (m !== "GET") return json(res, 405, { error: "method not allowed" });
+    const limit = Math.min(50, Math.max(1, parseInt(query.get("limit"), 10) || 10));
+    const rows = stmt.unratedList.all(user.id, limit);
+    return json(res, 200, {
+      movies: rows.map(r => ({
+        kinopoiskId: r.kinopoisk_id,
+        title: r.title,
+        year: r.year,
+        posterUrl: r.poster_url,
+        genres: JSON.parse(r.genres || "[]"),
+      })),
+      // Всего неоценённых, не длина порции — виджету нужно показать «ещё N».
+      total: stmt.unratedCount.get(user.id).n,
+    });
   }
 
   // ── глобальная отметка «просмотрено» вне комнаты ─────────────
