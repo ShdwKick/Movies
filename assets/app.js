@@ -69,12 +69,35 @@ let showcaseView = "all";
 const who = u => (u && (u.name || u.username)) || "участник";
 
 let snackTimer = null;
-function snack(text) {
+/** action — необязательный {label, onClick}: рядом с текстом появляется
+    кнопка, клик по ней зовёт onClick и сразу убирает снек. Пока нужна
+    единственному месту, где снек не просто сообщает, а предлагает действие —
+    «Отменить» у авто-отметки просмотра (см. openAndMarkWatched).
+    .has-action переключает pointer-events (см. styles.css): обычный снек
+    обязан оставаться «сквозным» — он висит по центру поверх контента и иначе
+    перехватывал бы клики по странице, — а снек с кнопкой наоборот, иначе на
+    кнопку не нажать.
+    Повторный вызов затирает предыдущий снек вместе с его действием, и это
+    намеренно: два «Отменить» подряд относились бы к разным фильмам, а
+    показывать старое предложение поверх нового события — врать. */
+function snack(text, action) {
   const s = $("snack");
-  s.textContent = text;
+  s.textContent = "";
+  s.append(el("span", null, text));
+  if (action) {
+    const btn = el("button", "snack-action", action.label);
+    btn.type = "button";
+    btn.onclick = () => { hideSnack(); action.onClick(); };
+    s.append(btn);
+  }
+  s.classList.toggle("has-action", !!action);
   s.classList.add("show");
   clearTimeout(snackTimer);
-  snackTimer = setTimeout(() => s.classList.remove("show"), 3200);
+  snackTimer = setTimeout(hideSnack, 3200);
+}
+function hideSnack() {
+  clearTimeout(snackTimer);
+  $("snack").classList.remove("show");
 }
 
 // ───────────────────────── тема ─────────────────────────

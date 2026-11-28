@@ -865,6 +865,9 @@ ul.plain li:last-child{border-bottom:0}
   padding:.7em 1.2em;border-radius:var(--md-sys-shape-corner-s);font-size:.9rem;
   box-shadow:var(--e2);transition:transform .25s var(--ease-emph-dec);pointer-events:none;
   max-width:90vw;text-align:center;
+  /* flex, а не просто текст — у снека бывает кнопка действия
+     (.snack-action ниже), и она должна встать в строку рядом с текстом. */
+  display:flex;align-items:center;justify-content:center;gap:.9em;
   /* Выше .modal-backdrop (z-index:30) — иначе уведомление («Фильм добавлен…»
      и подобные) рисуется НИЖЕ открытого окна с подробностями и не видно,
      хотя оно последнее в DOM: z-index:30 у модалки создаёт свой стек поверх
@@ -872,6 +875,16 @@ ul.plain li:last-child{border-bottom:0}
   z-index:40;
 }
 #snack.show{transform:translate(-50%,0)}
+/* Снек с кнопкой («Отменить» у авто-отметки просмотра, см. openAndMarkWatched
+   в app.js) обязан принимать клики — в отличие от обычного, которому
+   pointer-events:none выше не даёт перехватывать клики по странице под ним. */
+#snack.has-action{pointer-events:auto}
+.snack-action{
+  background:none;border:0;padding:0;margin:0;cursor:pointer;
+  font:inherit;font-weight:600;white-space:nowrap;
+  color:var(--md-sys-color-inverse-primary);
+}
+.snack-action:hover{text-decoration:underline}
 @media(prefers-reduced-motion:reduce){#snack{transition:none}}
 
 /* ===================== РОЗЫГРЫШ ===================== */
