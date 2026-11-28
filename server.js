@@ -1116,10 +1116,23 @@ function buildRecommendations(userId, limit, friends = []) {
   `).all(userId);
 
   if (markedRows.length < RECOMMENDATIONS_MIN_MARKS) return { eligible: false, movies: [] };
+  // Вторая проверка — следствие нулевого веса просмотра-без-оценки ниже: у
+  // человека без единой оценки все жанры весят 0, genreScore <= 0 отсеивает
+  // КАЖДОГО кандидата, и eligible:true обернулся бы пустым экраном без
+  // объяснений. Честнее сразу сказать «пока маловато оценок» — ровно это и
+  // показывает #recommendationsNotEnough в index.html, копию менять не надо.
+  if (!markedRows.some(r => r.score != null)) return { eligible: false, movies: [] };
 
   const affinity = new Map();
   for (const row of markedRows) {
-    const weight = row.score != null ? row.score - 5.5 : 1;
+    // Просмотр БЕЗ оценки весит 0, а не +1, как раньше. Раньше «посмотрел и
+    // ничего не сказал» трактовалось как «скорее понравилось», и это было
+    // неверно само по себе, а с авто-отметкой по кнопке «Смотреть» (см.
+    // openAndMarkWatched в app.js) стало прямо вредно: каждый случайный плей
+    // на витрине подмешивал бы фальшивую симпатию всем жанрам того фильма.
+    // Профиль теперь двигают только настоящие оценки; исключение уже
+    // отмеченных из выдачи это не затрагивает — excluded собирается отдельно.
+    const weight = row.score != null ? row.score - 5.5 : 0;
     for (const g of JSON.parse(row.genres || "[]")) affinity.set(g, (affinity.get(g) || 0) + weight);
   }
 
