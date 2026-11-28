@@ -279,7 +279,133 @@ function showOnly(id) {
   // (см. BurningHouse/Design/palette.md) — на всех остальных экранах фон
   // нейтральный (--md-sys-color-surface).
   document.body.classList.toggle("auth-bg", id === "authView");
+  // Виджет оценки — плавающий слой поверх любого экрана, поэтому его
+  // видимость пересчитывается тут, а не в каждом show*-обработчике.
+  syncRateWidget();
 }
+
+// ───────────────────────── виджет «оцените просмотренное» ─────────────────────────
+// Карточка в правом нижнем углу (#rateWidget, см. index.html) — предлагает
+// оценить недавно просмотренный фильм без оценки или сказать «Не смотрел».
+// Зачем: после правки buildRecommendations просмотр без оценки весит 0, то
+// есть профиль жанров двигают ТОЛЬКО настоящие оценки — их надо где-то
+// собирать. И отдельно: «Не смотрел» вычищает случайные авто-отметки, которые
+// ставит кнопка «Смотреть» (openAndMarkWatched), а они иначе просто копятся.
+//
+// Очередь держим порциями: GET /unrated отдаёт первые RATE_BATCH штук и
+// ОБЩЕЕ число (для «ещё N»), после каждого действия подставляется следующий
+// фильм из порции, кончилась порция — догружаем следующую.
+const RATE_BATCH = 10;
+const RATE_DISMISS_KEY = "movies.rateWidgetClosed";
+
+let rateQueue = [];        // текущая порция неоценённых
+// null — «ещё не спрашивали сервер», 0 — «неоценённых не осталось». Разницу
+// нельзя терять: иначе стартовый 0 выглядел бы как «нечего показывать», и
+// очередь не загрузилась бы ни разу.
+let rateTotal = null;      // сколько всего неоценённых (для «ещё N»)
+let rateLoading = false;   // чтобы не слать второй GET поверх первого
+let rateShownOnce = false; // первое появление — с задержкой, дальше без неё
+
+/** sessionStorage, а не localStorage: крестик прячет виджет до перезагрузки
+    страницы, а не навсегда. Иначе один случайный клик молча и безвозвратно
+    выключал бы функцию. Обращение в try/catch — в приватном окне чтение
+    хранилища бросает (тот же приём, что и у темы выше по файлу). */
+function rateWidgetDismissed() {
+  try { return sessionStorage.getItem(RATE_DISMISS_KEY) === "1"; } catch { return false; }
+}
+function dismissRateWidget() {
+  try { sessionStorage.setItem(RATE_DISMISS_KEY, "1"); } catch { /* приватное окно — переживём */ }
+  $("rateWidget").hidden = true;
+}
+
+/** Единственная точка входа — зовётся из showOnly на каждой смене экрана.
+    Сама решает, показывать ли виджет вообще, и при необходимости догружает
+    очередь. Анониму не показываем и в сеть не ходим: /unrated личный, ответил
+    бы 401, а гостю предлагать оценивать нечего. На экране розыгрыша прячем —
+    там анимация во весь экран. */
+async function syncRateWidget() {
+  const box = $("rateWidget");
+  const authed = !!(auth && auth.isAuthenticated());
+  if (!authed || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
+  if (!rateQueue.length && !rateLoading && rateTotal !== 0) await loadRateQueue();
+  // Задержка только перед ПЕРВЫМ появлением за загрузку страницы: showOnly
+  // зовётся на каждой смене экрана, и виджет, выезжающий заново после каждого
+  // клика по навигации, мельтешил бы.
+  if (!rateShownOnce) {
+    rateShownOnce = true;
+    setTimeout(renderRateWidget, 1500);
+    return;
+  }
+  renderRateWidget();
+}
+
+async function loadRateQueue() {
+  rateLoading = true;
+  const data = await act(() => api(`/unrated?limit=${RATE_BATCH}`));
+  rateLoading = false;
+  if (!data) return;
+  rateQueue = data.movies;
+  rateTotal = data.total;
+}
+
+/** Рисует rateQueue[0]. Пустая очередь — виджета нет: оценивать больше
+    нечего, и показывать пустую карточку незачем. */
+function renderRateWidget() {
+  const box = $("rateWidget");
+  const mv = rateQueue[0];
+  if (!mv || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
+  // JSON.stringify, а не интерполяция в кавычки: posterUrl приходит от
+  // poiskkino.dev, и кавычка или обратный слэш в нём иначе порвали бы CSS-
+  // значение. stringify экранирует и то и другое, давая корректный строковый
+  // литерал для url(...).
+  $("rateWidgetPoster").style.backgroundImage =
+    mv.posterUrl ? `url(${JSON.stringify(mv.posterUrl)})` : "";
+  $("rateWidgetTitle").textContent = mv.title;
+  $("rateWidgetSub").textContent = [mv.year, (mv.genres || []).join(", ")].filter(Boolean).join(" · ");
+  // Тот же компонент, что в модалке «Фильм» — он сам шлёт PUT/DELETE
+  // /movies/:id/rating, своей логики сохранения тут нет.
+  renderStarRating($("rateWidgetStars"), mv.kinopoiskId, null, score => {
+    // score === null — это СНЯТИЕ оценки: renderStarRating так трактует
+    // повторный клик по той же звезде. Фильм при этом остаётся неоценённым,
+    // поэтому с очереди его не снимаем, иначе он молча уехал бы мимо.
+    if (score) advanceRateWidget();
+  });
+  const rest = (rateTotal || 0) - 1;
+  $("rateWidgetRest").textContent = rest > 0 ? `ещё ${rest}` : "";
+  box.hidden = false;
+}
+
+function advanceRateWidget() {
+  rateQueue.shift();
+  rateTotal = Math.max(0, (rateTotal || 0) - 1);
+  // Порция кончилась, а неоценённые ещё есть — догружаем следующую.
+  if (!rateQueue.length && rateTotal > 0) { loadRateQueue().then(renderRateWidget); return; }
+  renderRateWidget();
+}
+
+$("rateWidgetCloseBtn").onclick = () => dismissRateWidget();
+$("rateWidgetSkipBtn").onclick = () => {
+  const mv = rateQueue[0];
+  if (!mv) return;
+  const kinopoiskId = mv.kinopoiskId;
+  act(async () => {
+    await api(`/movies/${kinopoiskId}/watched`, { method: "DELETE" });
+    advanceRateWidget();
+    // В личный список фильм не возвращаем: к моменту, когда его видит виджет,
+    // запись из personal_list уже удалена отметкой просмотра, и была ли она
+    // там вообще — узнать нечем (см. дизайн). «Отменить» возвращает ровно то,
+    // что мы забрали, — отметку просмотра.
+    snack("Убрано из просмотренных", {
+      label: "Отменить",
+      onClick: () => act(async () => {
+        await api(`/movies/${kinopoiskId}/watched`, { method: "POST" });
+        rateQueue.unshift(mv);
+        rateTotal = (rateTotal || 0) + 1;
+        renderRateWidget();
+      }, "Отметка возвращена"),
+    });
+  });
+};
 
 // Хэши личных разделов — без входа на них смотреть нечего (данные конкретно
 // ЭТОГО пользователя): комната, история/личный список и их розыгрыш,

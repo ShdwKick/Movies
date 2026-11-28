@@ -831,6 +831,36 @@
      загрузки страницы, даже после снятия hidden и явной установки
      width/height). -->
 
+<!-- ===================== ВИДЖЕТ «ОЦЕНИТЕ ПРОСМОТРЕННОЕ» =====================
+     Карточка в правом нижнем углу: предлагает оценить недавно просмотренный
+     фильм, у которого оценки нет, либо сказать «Не смотрел». Нужна ради
+     точности рекомендаций: просмотр без оценки больше не считается симпатией
+     (см. buildRecommendations в server.js), так что профиль двигают только
+     настоящие оценки — а их надо где-то собирать. И отдельно — чтобы убирать
+     случайные авто-отметки, которые ставит кнопка «Смотреть».
+
+     Лежит ВНЕ .wrap, рядом со снеком, по той же причине: это плавающий слой
+     поверх страницы, а не часть её потока. Содержимое целиком заполняет
+     app.js (см. renderRateWidget), тут только каркас — узлы переиспользуются
+     под каждый следующий фильм, новых id не плодим. -->
+<div id="rateWidget" hidden>
+  <div class="rw-poster" id="rateWidgetPoster"></div>
+  <div class="rw-veil"></div>
+  <div class="rw-head">
+    <span class="rw-kicker">Оцените</span>
+    <button class="rw-close" id="rateWidgetCloseBtn" type="button" title="Закрыть" aria-label="Закрыть">✕</button>
+  </div>
+  <div class="rw-body">
+    <div class="title" id="rateWidgetTitle"></div>
+    <div class="sub" id="rateWidgetSub"></div>
+    <div id="rateWidgetStars"></div>
+    <div class="rw-foot">
+      <button class="btn outlined sm" id="rateWidgetSkipBtn" type="button">Не смотрел</button>
+      <span class="rw-rest" id="rateWidgetRest"></span>
+    </div>
+  </div>
+</div>
+
 <div id="snack" role="status" aria-live="polite"></div>
 
 <script src="assets/auth-client.js"></script>
