@@ -234,7 +234,7 @@ function requireAuth() {
 }
 
 function showOnly(id) {
-  for (const v of ["authView", "roomsView", "roomView", "drawView", "joinView", "watchedView", "myListView", "profileView", "publicProfileView", "friendsView", "collectionView"]) $(v).hidden = v !== id;
+  for (const v of ["authView", "roomsView", "roomView", "drawView", "joinView", "myMoviesView", "publicProfileView", "friendsView", "collectionView"]) $(v).hidden = v !== id;
   // Пламя как фон целой страницы допустимо только на экране «нужен вход»
   // (см. BurningHouse/Design/palette.md) — на всех остальных экранах фон
   // нейтральный (--md-sys-color-surface).
@@ -272,10 +272,18 @@ async function route() {
   if (join) return showJoin(join[1].toUpperCase());
   if (draw) return showDraw(draw[1]);
   if (room) return openRoom(room[1]);
-  if (hash === "#/watched") return showWatched();
+  if (hash === "#/watched") return showMyMovies("watched");
   if (hash === "#/my-list/draw") return showMyListDraw();
-  if (hash === "#/my-list") return showMyList();
-  if (hash === "#/profile") return showProfile();
+  if (hash === "#/my-list") return showMyMovies("list");
+  // #/profile остался только ради старых ссылок и закладок — вкладок теперь
+  // две и у каждой свой адрес, своего экрана у #/profile больше нет. Адрес
+  // подменяем через replaceState (а не присваиванием location.hash): иначе
+  // «назад» вернул бы на #/profile, откуда нас тут же унесло бы сюда же, и
+  // из вкладки «Хочу посмотреть» было бы не выйти назад.
+  if (hash === "#/profile") {
+    history.replaceState(null, "", "#/my-list");
+    return showMyMovies("list");
+  }
   if (hash === "#/friends") return showFriends();
   if (movie) return openSharedMovie(parseInt(movie[1], 10));
   if (pubUser) return showPublicProfile(pubUser[1]);
@@ -2283,7 +2291,7 @@ $("importImdbSubmitBtn").onclick = async () => {
   $("importImdbResult").innerHTML = lines.length
     ? lines.map(l => `<p>${esc(l)}</p>`).join("")
     : '<p class="muted">Не удалось импортировать ни один из файлов.</p>';
-  await showProfile(); // обновить списки под модалкой сразу же
+  await showMyMovies("list"); // обновить список под модалкой сразу же
 };
 
 // ───────────────────────── импорт с Кинопоиска (расширение) ─────────────────────────
@@ -2359,7 +2367,7 @@ $("importKinopoiskSubmitBtn").onclick = async () => {
     `<p>Оценки — импортировано: ${report.ratedImported}</p>`,
     `<p>Буду смотреть — добавлено: ${report.watchlistAdded}${report.watchlistSkipped ? `, пропущено (уже оценено/просмотрено/в списке): ${report.watchlistSkipped}` : ""}</p>`,
   ].join("");
-  await showProfile();
+  await showMyMovies("list");
 };
 
 // ───────────────────────── глобальный поиск (шапка, любая комната) ─────────────────────────
@@ -3235,52 +3243,51 @@ async function showJoin(code) {
   };
 }
 
-// ───────────────────────── профиль сервиса (хаб) ─────────────────────────
+// ───────────────────────── мои фильмы ─────────────────────────
 // Личные фильмовые данные ВНУТРИ этого сервиса (не аккаунт BurningHouse) —
-// иконка #serviceProfileBtn в шапке ведёт на #/profile. Раньше страница была
-// чистым хабом с двумя кнопками-вкладками на #/watched и #/my-list, теперь
-// показывает сами списки сразу тут (первые PROFILE_PREVIEW_LIMIT штук каждый,
-// см. renderWatchedInto/renderMyListInto ниже — те же функции рендерят и
-// полные #/watched и #/my-list, просто в другой контейнер и без среза).
-// «Показать все» — переход на полную страницу, виден только если рядов
-// больше 4 — .queue-grid отзывчивая (auto-fill), точный подсчёт рядов
-// зависел бы от текущей ширины экрана; пользователь явно попросил считать
-// по столько же карточек, сколько при обычной для него ширине укладывается
-// в 4 ряда (2 колонки × 4 ряда = 8), поэтому лимит — фиксированное число, не
-// динамический расчёт по фактической раскладке.
-$("serviceProfileBtn").onclick = () => { location.hash = "#/profile"; };
+// иконка #serviceProfileBtn в шапке ведёт сюда. Раньше это были ТРИ экрана:
+// хаб #/profile с двумя превью по 8 плиток и полные #/watched и #/my-list со
+// своей сортировкой и фильтром. Каждый список жил в двух местах, а первой в
+// глаза бросалась история, а не то, что ещё предстоит посмотреть. Теперь одна
+// секция #myMoviesView с переключателем.
+//
+// ВКЛАДКА — ЭТО АДРЕС: #/my-list и #/watched. Поэтому showMyMovies не держит
+// «какая вкладка активна» ни в переменной, ни в localStorage — её всегда
+// приносит роутер, а кнопки переключателя только меняют хэш. Отсюда бесплатно:
+// «назад» ходит по вкладкам, старые ссылки и закладки работают, а повторный
+// заход перечитывает список заново.
+$("serviceProfileBtn").onclick = () => { location.hash = "#/my-list"; };
 
+// Остался ТОЛЬКО для публичного профиля чужого пользователя (см.
+// renderPublicPreviewSection ниже) — на своих «Моих фильмах» превью больше
+// нет, там сразу полный список с сортировкой и фильтром.
 const PROFILE_PREVIEW_LIMIT = 8;
 
-async function showProfile() {
-  showOnly("profileView");
-  document.title = "Что смотрим? — мои фильмы";
-  const [watched, myList] = await Promise.all([
-    act(() => api("/watched")),
-    act(() => api("/my-list")),
-  ]);
-  if (watched) {
-    $("profileWatchedEmpty").hidden = watched.movies.length > 0;
-    // .hidden-КЛАСС тут не годится: у него та же специфичность (0,0,1,0), что
-    // и у .btn, а .btn объявлен позже в styles.css — при равной специфичности
-    // побеждает последнее правило по каскаду, и display:inline-flex у .btn
-    // перебивал бы display:none (кнопка «Показать все» была видна всегда,
-    // баг). [hidden]{display:none !important} — тот же идиом, что и везде в
-    // этом файле ($("watchedEmpty").hidden = ...), !important гарантированно
-    // выигрывает у любого компонентного класса.
-    $("profileWatchedMoreBtn").hidden = watched.movies.length <= PROFILE_PREVIEW_LIMIT;
-    renderWatchedInto($("profileWatchedList"), watched.movies.slice(0, PROFILE_PREVIEW_LIMIT), showProfile);
-  }
-  if (myList) {
-    $("profileMyListEmpty").hidden = myList.movies.length > 0;
-    $("profileMyListMoreBtn").hidden = myList.movies.length <= PROFILE_PREVIEW_LIMIT;
-    // Тот же порог, что у myListDrawRow на полной странице — розыгрыш
-    // одного фильма ничего не решает.
-    $("profileMyListDrawBtn").hidden = myList.movies.length < 2;
-    renderMyListInto($("profileMyListItems"), myList.movies.slice(0, PROFILE_PREVIEW_LIMIT), showProfile);
-  }
+/** tab — "list" (#/my-list, «Хочу посмотреть») либо "watched" (#/watched,
+    «Просмотрено»). Грузит ТОЛЬКО список активной вкладки: показать оба разом
+    всё равно нечем, а лишний GET на каждом переключении ни к чему.
+    Контролы/подпись «пусто»/сетка неактивной вкладки прячутся целиком, а сам
+    переключатель виден всегда — иначе с пустой вкладки было бы не уйти. */
+async function showMyMovies(tab) {
+  showOnly("myMoviesView");
+  const isList = tab === "list";
+  document.title = isList ? "Что смотрим? — хочу посмотреть" : "Что смотрим? — просмотрено";
+  // Тот же приём, что у переключателей витрины (applyShowcaseView выше) —
+  // активную кнопку .mini-seg помечает класс .sel.
+  $("myMoviesTabListBtn").classList.toggle("sel", isList);
+  $("myMoviesTabWatchedBtn").classList.toggle("sel", !isList);
+  // [hidden], а не .hidden-класс — тот же идиом, что и везде в этом файле:
+  // [hidden]{display:none !important} гарантированно выигрывает у
+  // компонентных .row/.movie-grid с их собственным display.
+  for (const id of ["myListControls", "myListEmpty", "myListItems"]) $(id).hidden = !isList;
+  for (const id of ["watchedControls", "watchedEmpty", "watchedList"]) $(id).hidden = isList;
+  // Порядок важен: загрузка ниже уточняет hidden у «пусто» и контролов по
+  // фактической длине списка, поэтому идёт ПОСЛЕ грубого скрытия по вкладке.
+  if (isList) await loadMyList();
+  else await loadWatched();
 }
-$("profileMyListDrawBtn").onclick = () => { location.hash = "#/my-list/draw"; };
+$("myMoviesTabListBtn").onclick = () => { location.hash = "#/my-list"; };
+$("myMoviesTabWatchedBtn").onclick = () => { location.hash = "#/watched"; };
 
 /** Сортировка+фильтр списков «Что мы смотрели»/«Мой список» — целиком на
     клиенте: оба списка и так приходят одним GET разом (личная история, не
@@ -3312,7 +3319,7 @@ function sortAndFilterMovies(items, sortKey, genre, getAvgScore, getMyScore) {
 
 /** <option> фильтра жанров — только те, что реально встречаются в items,
     по алфавиту, «Все жанры» первым. Пересобирается при каждой загрузке
-    списка (showWatched/showMyList) — набор жанров меняется вместе со
+    списка (loadWatched/loadMyList) — набор жанров меняется вместе со
     списком. Сохраняет текущий выбор, если он всё ещё встречается. */
 function populateGenreOptions(selectEl, items) {
   const current = selectEl.value;
@@ -3323,9 +3330,7 @@ function populateGenreOptions(selectEl, items) {
 
 // ───────────────────────── что мы смотрели ─────────────────────────
 let watchedRaw = [];
-async function showWatched() {
-  showOnly("watchedView");
-  document.title = "Что смотрим? — что мы смотрели";
+async function loadWatched() {
   const data = await act(() => api("/watched"));
   if (!data) return;
   watchedRaw = data.movies;
@@ -3339,7 +3344,7 @@ function renderWatchedFiltered() {
     watchedRaw, $("watchedSortSelect").value, $("watchedGenreSelect").value,
     it => it.avgScore, it => it.myScore
   );
-  renderWatchedInto($("watchedList"), list, showWatched);
+  renderWatchedInto($("watchedList"), list, () => showMyMovies("watched"));
 }
 $("watchedSortSelect").onchange = renderWatchedFiltered;
 $("watchedGenreSelect").onchange = renderWatchedFiltered;
@@ -3354,8 +3359,8 @@ $("watchedGenreSelect").onchange = renderWatchedFiltered;
 // openMovieInfoModal читают его прямо с mv.
 // onChange — перечитать список после «Убрать из просмотренных», тот же
 // приём, что у renderMyListInto («Убрать из списка»): вызывающая сторона
-// решает, что перечитывать (showWatched — полный список, showProfile —
-// превью), сама функция об этом не знает.
+// решает, что перечитывать (сейчас это showMyMovies("watched")), сама
+// функция об этом не знает — поэтому её же переиспользует и чужой профиль.
 function renderWatchedInto(container, items, onChange) {
   container.textContent = "";
   for (const it of items) {
@@ -3392,9 +3397,7 @@ function renderWatchedInto(container, items, onChange) {
 // открыть на Кинопоиске, убрать из списка или закинуть в конкретную комнату
 // — всё через саму карточку (renderMyListInto).
 let myListRaw = [];
-async function showMyList() {
-  showOnly("myListView");
-  document.title = "Что смотрим? — мой список";
+async function loadMyList() {
   const data = await act(() => api("/my-list"));
   if (!data) return;
   myListRaw = data.movies;
@@ -3406,23 +3409,22 @@ async function showMyList() {
   // одного фильма ничего не решает, хоть сервер такое и не запрещает.
   // Считаем от ПОЛНОГО списка, не отфильтрованного — фильтр тут просто
   // способ посмотреть, крутить жребий по подмножеству никто не просил.
-  $("myListDrawRow").hidden = myListRaw.length < 2;
+  $("myListDrawBtn").hidden = myListRaw.length < 2;
 }
 function renderMyListFiltered() {
   const list = sortAndFilterMovies(
     myListRaw, $("myListSortSelect").value, $("myListGenreSelect").value,
     it => it.movie.avgScore, null
   );
-  renderMyListInto($("myListItems"), list, showMyList);
+  renderMyListInto($("myListItems"), list, () => showMyMovies("list"));
 }
 $("myListSortSelect").onchange = renderMyListFiltered;
 $("myListGenreSelect").onchange = renderMyListFiltered;
 $("myListDrawBtn").onclick = () => { location.hash = "#/my-list/draw"; };
 
-/** onChange зовётся после «Убрать из списка» — на полной странице #/my-list
-    это showMyList (перечитать список), на превью #/profile — showProfile
-    (иначе после удаления в превью карточка исчезла бы, а «Показать все»
-    осталась бы в устаревшем состоянии, посчитанном по старому total).
+/** onChange зовётся после «Убрать из списка» — перечитать список
+    (showMyMovies("list")): карточка должна исчезнуть, а «Крутить» —
+    пересчитать свой порог по новой длине.
     Тонкая обёртка вокруг renderMovieTile — своё тут только меню («Добавить
     в комнату»/«Убрать из списка»). avgScore/ratingCount/myScore уже внутри
     it.movie — personalList на бэке сама их подбирает (см. server.js), в
@@ -3521,13 +3523,12 @@ async function showPublicProfile(username) {
 }
 
 /** Обёртка вокруг renderPublicMoviesInto с превью в PROFILE_PREVIEW_LIMIT
-    штук и кнопкой «Показать все» — та же логика, что у showProfile
-    (renderWatchedInto/renderMyListInto там), просто без перехода на
-    отдельную страницу: у чужого профиля нет своих #/user/:username/watched
-    и т.п. страниц, «Показать все» просто дорисовывает то, что уже есть в
-    data целиком (см. showPublicProfile) — обратно к превью не сворачиваем,
-    как и «Мои фильмы» не сворачивает обратно после перехода на полный
-    список. */
+    штук и кнопкой «Показать все». ЕДИНСТВЕННОЕ место, где превью ещё
+    осталось: на своих «Моих фильмах» оно уехало вместе с хабом (там теперь
+    сразу полный список с сортировкой, см. showMyMovies), а у чужого профиля
+    полного экрана нет — нет и страниц вида #/user/:username/watched, поэтому
+    «Показать все» просто дорисовывает то, что уже есть в data целиком (см.
+    showPublicProfile), и обратно к превью не сворачивается. */
 function renderPublicProfileSection(container, moreBtn, items, scoreOf) {
   const fitsPreview = items.length <= PROFILE_PREVIEW_LIMIT;
   moreBtn.hidden = fitsPreview;

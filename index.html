@@ -318,53 +318,94 @@
   </div>
 </div>
 
-<!-- ===================== ПРОФИЛЬ СЕРВИСА (личные фильмовые данные) =====================
-     Хаб-страница: раньше вела на #/watched и #/my-list двумя кнопками-вкладками,
-     теперь показывает сами списки прямо тут (первые несколько штук — см.
-     PROFILE_PREVIEW_LIMIT в app.js), с кнопкой «Показать все» на переход к
-     полной странице, если элементов больше лимита. Полные #/watched и
-     #/my-list никуда не делись — на них по-прежнему можно попасть по этой
-     кнопке или напрямую по ссылке. -->
-<section id="profileView" hidden>
+<!-- ===================== МОИ ФИЛЬМЫ (личные фильмовые данные) =====================
+     Личные фильмовые данные ВНУТРИ этого сервиса (не аккаунт BurningHouse) —
+     иконка #serviceProfileBtn в шапке ведёт сюда. Раньше это были ТРИ
+     секции: хаб #profileView с двумя превью по 8 плиток и полные страницы
+     #watchedView / #myListView со своей сортировкой и фильтром. Каждый
+     список жил в двух местах, а первым в глаза бросалась история, а не то,
+     что ещё предстоит посмотреть. Теперь одна секция с переключателем.
+
+     ВКЛАДКА — ЭТО АДРЕС: #/my-list = «Хочу посмотреть», #/watched =
+     «Просмотрено» (#/profile остался ради старых ссылок и уводит на первую,
+     см. роутер в app.js). Поэтому своего состояния «какая вкладка активна» в
+     JS нет вообще: его держит хэш, старые ссылки и закладки продолжают
+     работать, «назад» ходит по вкладкам сам.
+
+     Контролы, подписи «пусто» и сетки — ПО ПАРЕ, своя на каждую вкладку, с
+     прежними id (#watchedControls/#watchedList/#myListControls/#myListItems
+     и т.д.): на них держится весь код рендера (renderWatchedInto/
+     renderMyListInto/renderWatchedFiltered/renderMyListFiltered в app.js),
+     и так его не пришлось переписывать под один общий контейнер. Неактивная
+     половина просто скрыта (см. showMyMovies). Наборы <option> у двух
+     сортировок РАЗНЫЕ: у просмотренных есть «моя оценка», у списка на
+     просмотр её быть не может — фильм ещё не смотрели. -->
+<section id="myMoviesView" hidden>
   <a class="backlink" href="#/">← Все комнаты</a>
   <div class="title-row">
     <h1>Мои фильмы</h1>
     <div class="title-actions">
       <!-- disabled/чип «Скоро будет» навешиваются из app.js по флагу
            IMPORT_ENABLED (см. там) — сама разметка кнопки не меняется между
-           выключенным и включённым состоянием. -->
+           выключенным и включённым состоянием. Импорт наполняет ОБА списка
+           сразу, поэтому стоит в заголовке, а не на вкладке. -->
       <button class="btn tonal sm" id="importBtn" type="button">Импорт</button>
     </div>
   </div>
 
-  <div class="title-row">
-    <h2>Что мы смотрели</h2>
-    <div class="title-actions">
-      <a class="btn tonal sm" id="profileWatchedMoreBtn" href="#/watched" hidden>Показать все</a>
-    </div>
+  <!-- Тот же компонент .mini-seg, что у переключателей витрины на главной
+       (#showcaseViewToggle) — активная кнопка помечается классом .sel из
+       app.js, нового компонента под вкладки не заводим. -->
+  <div class="mini-seg" id="myMoviesTabs">
+    <button type="button" id="myMoviesTabListBtn">Хочу посмотреть</button>
+    <button type="button" id="myMoviesTabWatchedBtn">Просмотрено</button>
   </div>
-  <p class="muted" id="profileWatchedEmpty">Пока ничего не отмечено просмотренным.</p>
-  <div class="movie-grid" id="profileWatchedList"></div>
 
-  <div class="title-row">
-    <h2>Мой список</h2>
-    <div class="title-actions">
-      <!-- Тот же переход на #/my-list/draw, что и у «Выбрать случайный» на
-           полной странице списка (см. myListDrawBtn/showMyListDraw) — просто
-           доступен сразу с превью, без захода на полный список. Видимость —
-           тот же порог (меньше 2 фильмов рандомить нечего), см. showProfile. -->
-      <button class="icon-btn" id="profileMyListDrawBtn" hidden title="Крутить" aria-label="Крутить">
-        <svg class="icon" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="9"/>
-          <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
-          <path d="M12 3v6M12 15v6M21 12h-6M9 12H3M18.4 5.6l-4.2 4.2M9.8 14.2l-4.2 4.2M18.4 18.4l-4.2-4.2M9.8 9.8L5.6 5.6"/>
-        </svg>
-      </button>
-      <a class="btn tonal sm" id="profileMyListMoreBtn" href="#/my-list" hidden>Показать все</a>
-    </div>
+  <!-- Сортировка/фильтр — целиком на клиенте: список и так весь целиком
+       приходит одним GET (личная история, не тысячи записей, как у витрины
+       «Из базы» — там ради этого гоняют limit/offset на сервер), так что
+       второй раз ходить в сеть ради смены сортировки незачем — см.
+       renderWatchedFiltered/renderMyListFiltered в app.js. Спрятаны, пока
+       список пуст (нечего сортировать и фильтровать) — а вот сам
+       переключатель вкладок остаётся виден всегда, иначе с пустой вкладки
+       было бы не уйти. «Крутить» живёт в этой же строке: .watched-controls
+       и так прижата к правому краю, своего ряда и своего CSS не нужно. -->
+  <div class="row watched-controls" id="myListControls" hidden>
+    <select id="myListSortSelect">
+      <option value="recent">Недавно добавленные</option>
+      <option value="title_asc">По алфавиту (А→Я)</option>
+      <option value="title_desc">По алфавиту (Я→А)</option>
+      <option value="year_desc">Сначала новые (год)</option>
+      <option value="year_asc">Сначала старые (год)</option>
+      <option value="rating_desc">Средняя оценка (высокая→низкая)</option>
+      <option value="rating_asc">Средняя оценка (низкая→высокая)</option>
+    </select>
+    <select id="myListGenreSelect">
+      <option value="">Все жанры</option>
+    </select>
+    <button class="btn tonal sm" id="myListDrawBtn" type="button" hidden>Крутить</button>
   </div>
-  <p class="muted" id="profileMyListEmpty">Список пуст — добавляйте фильмы через поиск в шапке.</p>
-  <div class="movie-grid" id="profileMyListItems"></div>
+  <div class="row watched-controls" id="watchedControls" hidden>
+    <select id="watchedSortSelect">
+      <option value="recent">Недавно просмотренные</option>
+      <option value="title_asc">По алфавиту (А→Я)</option>
+      <option value="title_desc">По алфавиту (Я→А)</option>
+      <option value="year_desc">Сначала новые (год)</option>
+      <option value="year_asc">Сначала старые (год)</option>
+      <option value="myscore_desc">Моя оценка (высокая→низкая)</option>
+      <option value="myscore_asc">Моя оценка (низкая→высокая)</option>
+      <option value="rating_desc">Средняя оценка (высокая→низкая)</option>
+      <option value="rating_asc">Средняя оценка (низкая→высокая)</option>
+    </select>
+    <select id="watchedGenreSelect">
+      <option value="">Все жанры</option>
+    </select>
+  </div>
+
+  <p class="muted" id="myListEmpty" hidden>Список пуст — добавляйте фильмы через поиск в шапке.</p>
+  <p class="muted" id="watchedEmpty" hidden>Пока ничего не отмечено просмотренным.</p>
+  <div class="movie-grid" id="myListItems"></div>
+  <div class="movie-grid" id="watchedList"></div>
 </section>
 
 <!-- ===================== ПУБЛИЧНЫЙ ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ =====================
@@ -751,36 +792,6 @@
   <div id="drawResult" class="hidden"></div>
 </section>
 
-<!-- ===================== ЧТО МЫ СМОТРЕЛИ ===================== -->
-<section id="watchedView" hidden>
-  <a class="backlink" href="#/">← Все комнаты</a>
-  <h1>Что мы смотрели</h1>
-  <!-- Сортировка/фильтр — целиком на клиенте: список и так весь целиком
-       приходит одним GET /watched (личная история, не тысячи записей, как у
-       витрины «Из базы» — там ради этого гоняют limit/offset на сервер), так
-       что второй раз ходить в сеть ради смены сортировки незачем — см.
-       renderWatchedFiltered в app.js. Спрятана, пока список пуст (нечего
-       сортировать/фильтровать) — то же условие, что и у watchedEmpty. -->
-  <div class="row watched-controls" id="watchedControls" hidden>
-    <select id="watchedSortSelect">
-      <option value="recent">Недавно просмотренные</option>
-      <option value="title_asc">По алфавиту (А→Я)</option>
-      <option value="title_desc">По алфавиту (Я→А)</option>
-      <option value="year_desc">Сначала новые (год)</option>
-      <option value="year_asc">Сначала старые (год)</option>
-      <option value="myscore_desc">Моя оценка (высокая→низкая)</option>
-      <option value="myscore_asc">Моя оценка (низкая→высокая)</option>
-      <option value="rating_desc">Средняя оценка (высокая→низкая)</option>
-      <option value="rating_asc">Средняя оценка (низкая→высокая)</option>
-    </select>
-    <select id="watchedGenreSelect">
-      <option value="">Все жанры</option>
-    </select>
-  </div>
-  <p class="muted" id="watchedEmpty">Пока ничего не отмечено просмотренным.</p>
-  <div class="movie-grid" id="watchedList"></div>
-</section>
-
 <!-- ===================== ПОДБОРКА КИНОПОИСКА (#/collection/:slug) =====================
      GET /api/collections/:slug, см. showCollection в app.js. Список фильмов
      курсорный (poiskkino.dev так отдаёт коллекции) — «номера страницы» тут
@@ -797,34 +808,6 @@
   <div class="row" id="collectionMoreRow" hidden>
     <button class="btn tonal sm" id="collectionMoreBtn" type="button">Показать ещё</button>
   </div>
-</section>
-
-<!-- ===================== МОЙ СПИСОК (без привязки к комнате) ===================== -->
-<section id="myListView" hidden>
-  <a class="backlink" href="#/">← Все комнаты</a>
-  <h1>Мой список</h1>
-  <div class="row draw-start-row" id="myListDrawRow" hidden>
-    <button class="draw-start-btn" id="myListDrawBtn">Выбрать случайный</button>
-  </div>
-  <!-- Тот же приём, что у watched-controls выше — сортировка/фильтр
-       на клиенте, список и так весь загружен разом. Без «моей оценки» —
-       фильмы тут по определению ещё не посмотрены, оценивать нечего. -->
-  <div class="row watched-controls" id="myListControls" hidden>
-    <select id="myListSortSelect">
-      <option value="recent">Недавно добавленные</option>
-      <option value="title_asc">По алфавиту (А→Я)</option>
-      <option value="title_desc">По алфавиту (Я→А)</option>
-      <option value="year_desc">Сначала новые (год)</option>
-      <option value="year_asc">Сначала старые (год)</option>
-      <option value="rating_desc">Средняя оценка (высокая→низкая)</option>
-      <option value="rating_asc">Средняя оценка (низкая→высокая)</option>
-    </select>
-    <select id="myListGenreSelect">
-      <option value="">Все жанры</option>
-    </select>
-  </div>
-  <p class="muted" id="myListEmpty">Список пуст — добавляйте фильмы через поиск в шапке.</p>
-  <div class="movie-grid" id="myListItems"></div>
 </section>
 
 <!-- ===================== ПРИГЛАШЕНИЕ ===================== -->
