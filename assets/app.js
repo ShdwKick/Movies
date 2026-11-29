@@ -314,6 +314,7 @@ const RATE_DISMISS_KEY = "movies.rateWidgetClosed";
 let rateQueue = [];        // текущая порция неоценённых
 let rateBusy = false;      // действие по текущему фильму уже в полёте
 let rateFailed = false;    // фоновая загрузка упала — больше не долбим сервер
+let rateShownId = null;    // какой фильм сейчас на карточке — чтобы не гонять анимацию зря
 // null — «ещё не спрашивали сервер», 0 — «неоценённых не осталось». Разницу
 // нельзя терять: иначе стартовый 0 выглядел бы как «нечего показывать», и
 // очередь не загрузилась бы ни разу.
@@ -414,6 +415,19 @@ function renderRateWidget() {
   const rest = (rateTotal || 0) - 1;
   $("rateWidgetRest").textContent = rest > 0 ? `ещё ${rest}` : "";
   box.hidden = false;
+  // Анимация появления — только когда фильм ДЕЙСТВИТЕЛЬНО сменился.
+  // renderRateWidget зовётся из syncRateWidget на каждой навигации, и без
+  // этой проверки карточка моргала бы при любой смене экрана, показывая
+  // всё тот же фильм.
+  if (rateShownId !== mv.kinopoiskId) {
+    rateShownId = mv.kinopoiskId;
+    // Перезапуск анимации (см. .rw-swapping в styles.css): снять класс,
+    // заставить браузер пересчитать раскладку и навесить заново — иначе обе
+    // операции схлопнутся в один кадр и анимация не стартует.
+    box.classList.remove("rw-swapping");
+    void box.offsetWidth;
+    box.classList.add("rw-swapping");
+  }
 }
 
 /** forId — id фильма, по которому пришло действие. Сдвигаем очередь, только
