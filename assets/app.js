@@ -142,7 +142,12 @@ class ApiError extends Error {
 // обновился — анонимному посетителю иначе никогда не дойти даже до
 // публичного GET. Для authenticated-пользователя ничего не меняется — идёт
 // обычный auth.fetch(), чтобы my_score в ответе оставался персональным.
-async function api(path, { method = "GET", body, optionalAuth = false } = {}) {
+// silentAuth — для ЛИЧНЫХ запросов, которых человек не просил (фоновая
+// подгрузка виджета оценки). Маршрут без токена не отдаётся, поэтому
+// optionalAuth тут не подходит, но и уводить на SSO нельзя: запрос фоновый, а
+// человек в этот момент просто листал витрину. Протух токен — гасим шапку и
+// бросаем дальше, вызывающая сторона молча проглотит.
+async function api(path, { method = "GET", body, optionalAuth = false, silentAuth = false } = {}) {
   let res;
   const plainFetch = () => fetch("/api" + path, { method });
   try {
@@ -164,6 +169,14 @@ async function api(path, { method = "GET", body, optionalAuth = false } = {}) {
         // переключаем шапку в анонимный вид и продолжаем смотреть каталог.
         updateHeaderForAuth();
         res = await plainFetch();
+      } else if (silentAuth) {
+        // Фоновый личный запрос, которого человек не просил (виджет оценки).
+        // Шапку переключаем в гостевую, как и у optionalAuth, но НЕ уводим на
+        // SSO: иначе вкладка, провисевшая ночь на публичной витрине, при
+        // первом же клике улетала бы на страницу входа — ровно та мягкая
+        // деградация, которую тут когда-то специально чинили.
+        updateHeaderForAuth();
+        throw e;
       } else {
         goLogin();
         throw e;
@@ -299,6 +312,8 @@ const RATE_BATCH = 10;
 const RATE_DISMISS_KEY = "movies.rateWidgetClosed";
 
 let rateQueue = [];        // текущая порция неоценённых
+let rateBusy = false;      // действие по текущему фильму уже в полёте
+let rateFailed = false;    // фоновая загрузка упала — больше не долбим сервер
 // null — «ещё не спрашивали сервер», 0 — «неоценённых не осталось». Разницу
 // нельзя терять: иначе стартовый 0 выглядел бы как «нечего показывать», и
 // очередь не загрузилась бы ни разу.
@@ -327,7 +342,7 @@ async function syncRateWidget() {
   const box = $("rateWidget");
   const authed = !!(auth && auth.isAuthenticated());
   if (!authed || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
-  if (!rateQueue.length && !rateLoading && rateTotal !== 0) await loadRateQueue();
+  if (!rateQueue.length && !rateLoading && !rateFailed && rateTotal !== 0) await loadRateQueue();
   // Задержка только перед ПЕРВЫМ появлением за загрузку страницы: showOnly
   // зовётся на каждой смене экрана, и виджет, выезжающий заново после каждого
   // клика по навигации, мельтешил бы.
@@ -339,13 +354,35 @@ async function syncRateWidget() {
   renderRateWidget();
 }
 
+/** Загрузка фоновая, поэтому БЕЗ act(): act показывает снек на любой ошибке,
+    а снек намеренно затирает предыдущий вместе с его кнопкой (см. snack выше)
+    — упавшая догрузка съедала бы «Отменить» у настоящего действия человека. И
+    молчать тут правильно само по себе: он этого запроса не просил.
+    rateFailed — чтобы после неудачи не повторять запрос на каждой навигации;
+    снимается при следующей удачной загрузке или перезагрузке страницы. */
 async function loadRateQueue() {
+  if (rateLoading) return;   // флаг держит ровно текущую загрузку
   rateLoading = true;
-  const data = await act(() => api(`/unrated?limit=${RATE_BATCH}`));
-  rateLoading = false;
-  if (!data) return;
-  rateQueue = data.movies;
-  rateTotal = data.total;
+  try {
+    const data = await api(`/unrated?limit=${RATE_BATCH}`, { silentAuth: true });
+    rateQueue = data.movies;
+    rateTotal = data.total;
+    rateFailed = false;
+  } catch {
+    rateFailed = true;
+  } finally {
+    rateLoading = false;
+  }
+}
+
+/** Очередь устаревает, когда оценка ставится ГДЕ-ТО ЕЩЁ — в модалке «Фильм»,
+    кружком на плитке, на вкладке «Просмотрено». Иначе виджет предложит уже
+    оценённый фильм с пустой шкалой, а «ещё N» будет завышен. Зовётся из
+    renderStarRating, то есть из единственного места, где оценка меняется. */
+function invalidateRateQueue() {
+  rateQueue = [];
+  rateTotal = null;
+  rateFailed = false;
 }
 
 /** Рисует rateQueue[0]. Пустая очередь — виджета нет: оценивать больше
@@ -368,43 +405,63 @@ function renderRateWidget() {
     // score === null — это СНЯТИЕ оценки: renderStarRating так трактует
     // повторный клик по той же звезде. Фильм при этом остаётся неоценённым,
     // поэтому с очереди его не снимаем, иначе он молча уехал бы мимо.
-    if (score) advanceRateWidget();
+    if (!score) return;
+    // Сверяем id, а не просто сдвигаем очередь: двойной клик по звезде (сеть
+    // задумалась, человек ткнул ещё раз) отправлял бы два PUT и два onRated,
+    // и второй сдвиг унёс бы СЛЕДУЮЩИЙ фильм, которого человек не видел.
+    advanceRateWidget(mv.kinopoiskId);
   });
   const rest = (rateTotal || 0) - 1;
   $("rateWidgetRest").textContent = rest > 0 ? `ещё ${rest}` : "";
   box.hidden = false;
 }
 
-function advanceRateWidget() {
+/** forId — id фильма, по которому пришло действие. Сдвигаем очередь, только
+    если он всё ещё её голова: иначе повторный ответ (двойной клик, гонка
+    запросов) унёс бы соседний, не показанный человеку фильм. */
+function advanceRateWidget(forId) {
+  if (forId != null && (!rateQueue[0] || rateQueue[0].kinopoiskId !== forId)) return;
   rateQueue.shift();
   rateTotal = Math.max(0, (rateTotal || 0) - 1);
-  // Порция кончилась, а неоценённые ещё есть — догружаем следующую.
-  if (!rateQueue.length && rateTotal > 0) { loadRateQueue().then(renderRateWidget); return; }
+  // Порция кончилась, а неоценённые ещё есть — догружаем следующую. Карточку
+  // на это время ПРЯЧЕМ: иначе весь round-trip на экране висел бы предыдущий
+  // фильм со своими зажжёнными звёздами, и клик по нему перезаписал бы его
+  // оценку, а то и унёс бы фильм из новой порции.
+  if (!rateQueue.length && rateTotal > 0) {
+    $("rateWidget").hidden = true;
+    loadRateQueue().then(renderRateWidget);
+    return;
+  }
   renderRateWidget();
 }
 
 $("rateWidgetCloseBtn").onclick = () => dismissRateWidget();
 $("rateWidgetSkipBtn").onclick = () => {
   const mv = rateQueue[0];
-  if (!mv) return;
+  if (!mv || rateBusy) return;   // второй клик, пока первый в полёте
+  rateBusy = true;
   const kinopoiskId = mv.kinopoiskId;
+  const watchedAt = mv.watchedAt;   // исходная дата — для «Отменить», см. ниже
   act(async () => {
     await api(`/movies/${kinopoiskId}/watched`, { method: "DELETE" });
-    advanceRateWidget();
+    advanceRateWidget(kinopoiskId);
     // В личный список фильм не возвращаем: к моменту, когда его видит виджет,
     // запись из personal_list уже удалена отметкой просмотра, и была ли она
     // там вообще — узнать нечем (см. дизайн). «Отменить» возвращает ровно то,
     // что мы забрали, — отметку просмотра.
     snack("Убрано из просмотренных", {
       label: "Отменить",
+      // watchedAt обязателен: DELETE выше обнулил дату просмотра, и без неё
+      // сервер проставил бы сегодняшнюю — фильм, отмеченный пару лет назад,
+      // уехал бы в начало «Просмотрено», и вернуть его было бы нечем.
       onClick: () => act(async () => {
-        await api(`/movies/${kinopoiskId}/watched`, { method: "POST" });
+        await api(`/movies/${kinopoiskId}/watched`, { method: "POST", body: { watchedAt } });
         rateQueue.unshift(mv);
         rateTotal = (rateTotal || 0) + 1;
         renderRateWidget();
       }, "Отметка возвращена"),
     });
-  });
+  }).finally(() => { rateBusy = false; });
 };
 
 // Хэши личных разделов — без входа на них смотреть нечего (данные конкретно
@@ -1804,6 +1861,12 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
         paint(score);
         paintScore(score);
         if (onRated) onRated(score || null);
+        // Оценка поменялась ВНЕ виджета (модалка «Фильм», кружок на плитке,
+        // вкладка «Просмотрено») — его очередь устарела, иначе он предложит
+        // уже оценённый фильм с пустой шкалой и завысит «ещё N». Свою
+        // собственную шкалу исключаем: она правит ровно тот фильм, который
+        // виджет сейчас и показывает, и очередь он сдвинет сам.
+        if (container.id !== "rateWidgetStars") invalidateRateQueue();
       }, score === i ? "Оценка снята" : "Оценка сохранена");
     };
     stars.push(btn);

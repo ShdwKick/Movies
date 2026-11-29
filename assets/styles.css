@@ -895,7 +895,11 @@ ul.plain li:last-child{border-bottom:0}
    z-index:20 — выше содержимого страницы, но НИЖЕ модалок (30) и снека (40):
    снек с «Отменить» после «Не смотрел» не должен оказаться под виджетом. */
 #rateWidget{
-  position:fixed;right:1.2rem;bottom:1.2rem;z-index:20;
+  /* z-index:19, а не 20: у sticky-шапки тоже 20, а виджет позже в DOM — при
+     равной глубине он рисовался бы поверх неё и на низком экране (ландшафт,
+     раскрытый devtools) накрывал бы навигацию. Модалки (30) и снек (40)
+     по-прежнему выше виджета. */
+  position:fixed;right:1.2rem;bottom:1.2rem;z-index:19;
   width:17rem;max-width:calc(100vw - 2.4rem);aspect-ratio:3/4;
   border-radius:var(--md-sys-shape-corner-l);overflow:hidden;box-shadow:var(--e2);
 }
@@ -911,10 +915,17 @@ body.modal-open #rateWidget{display:none}
   position:absolute;inset:0;background:var(--md-sys-color-surface-container-high);
   background-size:cover;background-position:center;
 }
+/* Два градиента, а не один. Нижний — как в макете, под название и звёзды.
+   Верхний добавлен отдельно: без постера фон карточки — светлый
+   --md-sys-color-surface-container-high (#e9e6ee в светлой теме), и прежние
+   .35 вуали давали белым «ОЦЕНИТЕ» и крестику контраст ~2.9:1. Крестик —
+   единственный способ закрыть виджет, его не должно быть еле видно. */
 .rw-veil{
   position:absolute;inset:0;z-index:1;
-  background:linear-gradient(to top,
-    rgba(0,0,0,.92) 0%,rgba(0,0,0,.78) 32%,rgba(0,0,0,.15) 62%,rgba(0,0,0,.35) 100%);
+  background:
+    linear-gradient(to bottom, rgba(0,0,0,.62) 0%, rgba(0,0,0,.25) 14%, transparent 26%),
+    linear-gradient(to top,
+      rgba(0,0,0,.92) 0%,rgba(0,0,0,.78) 32%,rgba(0,0,0,.15) 62%,rgba(0,0,0,.28) 100%);
 }
 .rw-head{
   position:absolute;top:0;left:0;right:0;z-index:3;
@@ -939,7 +950,15 @@ body.modal-open #rateWidget{display:none}
 /* Звёзды лежат на картинке, поэтому неактивный цвет свой — общий
    --md-sys-color-outline-variant на постере не виден. Активный тот же
    --flame-tip, что и везде. */
-#rateWidget .star-rating .star-btn{color:rgba(255,255,255,.35)}
+/* Звёзды тут мельче общих. В карточке шириной 17rem под строку остаётся
+   ~243px, а десять звёзд по 1.3rem плюс счётчик занимают ~311px: .star-rating
+   не переносится (inline-flex без wrap), поэтому ряд просто вылезал за правый
+   край и срезался overflow:hidden у виджета — слева при этом всё выглядело
+   нормально, и дефект читался как «звёзды упираются в край». 0.95rem даёт
+   ~236px со счётчиком, то есть с запасом. Приём тот же, что у общего правила
+   .star-rating на узком экране ниже: ужимаем звёзды, а не прячем и не
+   переносим их по одной. */
+#rateWidget .star-rating .star-btn{color:rgba(255,255,255,.35);font-size:.95rem}
 #rateWidget .star-rating .star-btn.filled{color:var(--flame-tip)}
 #rateWidget .star-rating .star-btn:hover{background:rgba(255,255,255,.14)}
 #rateWidget .btn.outlined{border-color:rgba(255,255,255,.5);color:#fff}

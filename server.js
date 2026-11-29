@@ -593,14 +593,20 @@ const stmt = {
   // недавние же чаще всего оказываются случайными авто-отметками с кнопки
   // «Смотреть».
   unratedList: db.prepare(`
-    SELECT mm.kinopoisk_id, mv.title, mv.year, mv.poster_url, mv.genres
+    SELECT mm.kinopoisk_id, mm.watched_at, mv.title, mv.year, mv.poster_url, mv.genres
       FROM movie_marks mm JOIN movies mv ON mv.kinopoisk_id = mm.kinopoisk_id
      WHERE mm.user_id = ? AND mm.watched = 1 AND mm.score IS NULL
      ORDER BY mm.watched_at DESC
      LIMIT ?`),
+  // Тот же JOIN, что и в unratedList выше, хотя movies тут не нужна: без него
+  // отметка без строки в кэше фильмов попала бы в total, но не в выдачу — и
+  // фронт, видя «total > 0» при пустой порции, запрашивал бы её снова на
+  // каждой смене экрана. Сейчас таких отметок взяться неоткуда (все пути
+  // идут через ensureMovieCached), это запас прочности.
   unratedCount: db.prepare(`
-    SELECT COUNT(*) AS n FROM movie_marks
-     WHERE user_id = ? AND watched = 1 AND score IS NULL`),
+    SELECT COUNT(*) AS n
+      FROM movie_marks mm JOIN movies mv ON mv.kinopoisk_id = mm.kinopoisk_id
+     WHERE mm.user_id = ? AND mm.watched = 1 AND mm.score IS NULL`),
 
   // Кандидаты розыгрыша по личному списку (POST /my-list/draw) — тот же
   // принцип, что у queuedMovies выше, но без веса: у personal_list его
@@ -2574,6 +2580,11 @@ async function api(req, res, seg, user, query) {
         year: r.year,
         posterUrl: r.poster_url,
         genres: JSON.parse(r.genres || "[]"),
+        // Нужна «Отмене» после «Не смотрел»: DELETE обнуляет watched_at, и
+        // без исходной даты повторный POST проставил бы сегодняшнюю — фильм
+        // многолетней давности уехал бы в начало «Просмотрено». См. POST
+        // /movies/:id/watched ниже.
+        watchedAt: r.watched_at,
       })),
       // Всего неоценённых, не длина порции — виджету нужно показать «ещё N».
       total: stmt.unratedCount.get(user.id).n,
@@ -2596,7 +2607,16 @@ async function api(req, res, seg, user, query) {
     if (!stmt.movieByKpId.get(kpId)) return json(res, 404, { error: "not found" });
     if (m === "POST") {
       const ts = now();
-      stmt.markSetWatched.run(user.id, kpId, ts, ts);
+      // watchedAt в теле — ТОЛЬКО для отмены «Не смотрел» (см. виджет оценки в
+      // app.js): DELETE выше обнуляет watched_at, и COALESCE внутри
+      // markSetWatched уже не может сберечь исходную дату, так что вернуть её
+      // может только тот, кто её помнит. Принимаем лишь разумное прошлое:
+      // своей историей человек распоряжается сам, но будущим датировать
+      // просмотр нечего, а мусор не должен ломать сортировку ленты.
+      const body = await readJson(req);
+      const asked = parseInt(body.watchedAt, 10);
+      const watchedAt = Number.isFinite(asked) && asked > 0 && asked <= ts ? asked : ts;
+      stmt.markSetWatched.run(user.id, kpId, watchedAt, ts);
       stmt.personalListDelete.run(user.id, kpId);
       return json(res, 200, { mark: markPayload(stmt.markGet.get(user.id, kpId)) });
     }
