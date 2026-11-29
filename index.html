@@ -844,22 +844,37 @@
      app.js (см. renderRateWidget), тут только каркас — узлы переиспользуются
      под каждый следующий фильм, новых id не плодим. -->
 <div id="rateWidget" hidden>
-  <div class="rw-poster" id="rateWidgetPoster"></div>
-  <div class="rw-veil"></div>
+  <!-- Шапка живёт ВНЕ слоя: кикер и крестик при смене фильма не меняются и
+       не должны уезжать вместе с ним — иначе крестик убегает из-под курсора
+       ровно тогда, когда в него целятся. -->
   <div class="rw-head">
     <span class="rw-kicker">Оцените</span>
     <button class="rw-close" id="rateWidgetCloseBtn" type="button" title="Закрыть" aria-label="Закрыть">✕</button>
   </div>
-  <div class="rw-body">
-    <div class="title" id="rateWidgetTitle"></div>
-    <div class="sub" id="rateWidgetSub"></div>
-    <div id="rateWidgetStars"></div>
-    <div class="rw-foot">
-      <button class="btn outlined sm" id="rateWidgetSkipBtn" type="button">Не смотрел</button>
-      <span class="rw-rest" id="rateWidgetRest"></span>
+  <!-- Слои вставляет сюда renderRateWidget. Их бывает ДВА одновременно: на
+       время смены уходящий фильм ещё в DOM, иначе анимации выхода не из чего
+       было бы делать. -->
+</div>
+
+<!-- Один фильм в виджете. Шаблон, а не статическая разметка, именно потому,
+     что слоёв бывает два: узлы приходится создавать, а не переиспользовать.
+     Своих id внутри нет — их пришлось бы дублировать между слоями; код ищет
+     элементы по классам внутри конкретного слоя (см. buildRateLayer). -->
+<template id="rateWidgetLayerTpl">
+  <div class="rw-layer">
+    <div class="rw-poster"></div>
+    <div class="rw-veil"></div>
+    <div class="rw-body">
+      <div class="title"></div>
+      <div class="sub"></div>
+      <div class="rw-stars"></div>
+      <div class="rw-foot">
+        <button class="btn outlined sm rw-skip" type="button">Не смотрел</button>
+        <span class="rw-rest"></span>
+      </div>
     </div>
   </div>
-</div>
+</template>
 
 <div id="snack" role="status" aria-live="polite"></div>
 

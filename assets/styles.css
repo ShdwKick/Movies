@@ -972,27 +972,28 @@ body.modal-open #rateWidget{display:none}
 #rateWidget .star-rating .star-btn:hover{background:rgba(255,255,255,.14)}
 #rateWidget .btn.outlined{border-color:rgba(255,255,255,.5);color:#fff}
 
-/* Появление очередного фильма. Карточка остаётся на месте, меняется её
-   содержимое — поэтому анимируем не виджет, а два слоя внутри: постер
-   проявляется, текст со звёздами подъезжает снизу. Класс навешивает
-   renderRateWidget с принудительным reflow, иначе снятие и возврат в одном
-   кадре браузер схлопнет и анимация не перезапустится.
-   Сначала переиспользовали общий keyframe rise (.35s, подъезд на 10px), но
-   этого оказалось мало — смена читалась как рывок. Теперь свои два: постер
-   проявляется и оседает с 1.06 (масштаб, а не сдвиг — .rw-poster растянут на
-   inset:0, и сдвиг открыл бы полоску пустоты у края, а увеличенный постер
-   просто обрезается по overflow:hidden), текст подъезжает с 18px.
-   Анимируем исключительно opacity и transform — требование
-   Design/motion.md. prefers-reduced-motion гасится общим свитчем внизу
-   файла, и состояние покоя тут осмысленное: both оставляет слои в их
-   естественном виде, то есть фильм просто появляется без движения. */
-@keyframes rw-poster-in{from{opacity:0;transform:scale(1.06)}}
-@keyframes rw-body-in{from{opacity:0;transform:translateY(18px)}}
-#rateWidget.rw-swapping .rw-poster{animation:rw-poster-in .55s var(--ease-emph-dec) both}
-/* Текст трогается на 0,08 с позже постера. Одновременный старт читается как
-   одно резкое мигание; сдвиг даёт ощущение, что карточка собирается, а не
-   подменяется. */
-#rateWidget.rw-swapping .rw-body{animation:rw-body-in .5s var(--ease-emph-dec) .08s both}
+/* Смена фильма — «вертикальная лента»: уходящий фильм уезжает вверх и
+   гаснет, следующий приходит снизу. Вариант выбран из пяти свёрстанных и
+   проигранных вживую; направление совпадает со смыслом «следующий в
+   очереди». Темп тоже выбран на макете: уход .92с, приход 1.06с с задержкой
+   .22с, вся смена ~1.3с. Медленно намеренно — на быстрых вариантах подмена
+   читалась как склейка.
+   Анимируем только opacity и transform — требование Design/motion.md.
+   Движутся ЦЕЛЫЕ слои (.rw-layer = постер + вуаль + подписи), поэтому их на
+   время смены два; шапка с крестиком лежит отдельно и не едет.
+   prefers-reduced-motion гасится общим свитчем внизу файла: both оставляет
+   пришедший слой в естественном виде, то есть фильм просто сменяется. */
+#rateWidget{--rw-out:.92s;--rw-in:1.06s;--rw-in-delay:.22s}
+.rw-layer{position:absolute;inset:0}
+@keyframes rw-layer-out{to{opacity:0;transform:translateY(-18%)}}
+@keyframes rw-layer-in{from{opacity:0;transform:translateY(18%)}}
+#rateWidget .rw-layer.rw-out{
+  animation:rw-layer-out var(--rw-out) var(--ease-emph) both;
+  /* Уходящий слой ещё в DOM — его кнопки не должны ловить клики: целились в
+     «Не смотрел» нового фильма, попали бы в предыдущий. */
+  pointer-events:none;
+}
+#rateWidget .rw-layer.rw-in{animation:rw-layer-in var(--rw-in) var(--ease-emph-dec) var(--rw-in-delay) both}
 
 /* ===================== РОЗЫГРЫШ ===================== */
 /* «Выбрать случайный» — единственное реальное ДЕЙСТВИЕ на этом экране (метод

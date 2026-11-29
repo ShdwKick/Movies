@@ -386,23 +386,26 @@ function invalidateRateQueue() {
   rateFailed = false;
 }
 
-/** Рисует rateQueue[0]. Пустая очередь — виджета нет: оценивать больше
-    нечего, и показывать пустую карточку незачем. */
-function renderRateWidget() {
-  const box = $("rateWidget");
-  const mv = rateQueue[0];
-  if (!mv || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
+/** Собирает слой под один фильм из шаблона #rateWidgetLayerTpl. Слой — это
+    постер, вуаль и подписи целиком: при смене фильма их надо двигать вместе,
+    поэтому на время анимации в виджете живут ДВА слоя, уходящий и приходящий.
+    Отсюда же и шаблон вместо статической разметки с id: id пришлось бы
+    дублировать между слоями. */
+function buildRateLayer(mv) {
+  const layer = $("rateWidgetLayerTpl").content.firstElementChild.cloneNode(true);
   // JSON.stringify, а не интерполяция в кавычки: posterUrl приходит от
   // poiskkino.dev, и кавычка или обратный слэш в нём иначе порвали бы CSS-
   // значение. stringify экранирует и то и другое, давая корректный строковый
   // литерал для url(...).
-  $("rateWidgetPoster").style.backgroundImage =
+  layer.querySelector(".rw-poster").style.backgroundImage =
     mv.posterUrl ? `url(${JSON.stringify(mv.posterUrl)})` : "";
-  $("rateWidgetTitle").textContent = mv.title;
-  $("rateWidgetSub").textContent = [mv.year, (mv.genres || []).join(", ")].filter(Boolean).join(" · ");
+  layer.querySelector(".title").textContent = mv.title;
+  layer.querySelector(".sub").textContent =
+    [mv.year, (mv.genres || []).join(", ")].filter(Boolean).join(" · ");
+
   // Тот же компонент, что в модалке «Фильм» — он сам шлёт PUT/DELETE
   // /movies/:id/rating, своей логики сохранения тут нет.
-  renderStarRating($("rateWidgetStars"), mv.kinopoiskId, null, score => {
+  renderStarRating(layer.querySelector(".rw-stars"), mv.kinopoiskId, null, score => {
     // score === null — это СНЯТИЕ оценки: renderStarRating так трактует
     // повторный клик по той же звезде. Фильм при этом остаётся неоценённым,
     // поэтому с очереди его не снимаем, иначе он молча уехал бы мимо.
@@ -412,22 +415,74 @@ function renderRateWidget() {
     // и второй сдвиг унёс бы СЛЕДУЮЩИЙ фильм, которого человек не видел.
     advanceRateWidget(mv.kinopoiskId);
   });
+
   const rest = (rateTotal || 0) - 1;
-  $("rateWidgetRest").textContent = rest > 0 ? `ещё ${rest}` : "";
+  layer.querySelector(".rw-rest").textContent = rest > 0 ? `ещё ${rest}` : "";
+
+  layer.querySelector(".rw-skip").onclick = () => {
+    if (rateBusy) return;   // второй клик, пока первый в полёте
+    rateBusy = true;
+    const kinopoiskId = mv.kinopoiskId;
+    const watchedAt = mv.watchedAt;   // исходная дата — для «Отменить», см. ниже
+    act(async () => {
+      await api(`/movies/${kinopoiskId}/watched`, { method: "DELETE" });
+      advanceRateWidget(kinopoiskId);
+      // В личный список фильм не возвращаем: к моменту, когда его видит
+      // виджет, запись из personal_list уже удалена отметкой просмотра, и
+      // была ли она там — узнать нечем (см. дизайн). «Отменить» возвращает
+      // ровно то, что мы забрали, — отметку просмотра.
+      snack("Убрано из просмотренных", {
+        label: "Отменить",
+        // watchedAt обязателен: DELETE выше обнулил дату просмотра, и без неё
+        // сервер проставил бы сегодняшнюю — фильм, отмеченный пару лет назад,
+        // уехал бы в начало «Просмотрено», и вернуть его было бы нечем.
+        onClick: () => act(async () => {
+          await api(`/movies/${kinopoiskId}/watched`, { method: "POST", body: { watchedAt } });
+          rateQueue.unshift(mv);
+          rateTotal = (rateTotal || 0) + 1;
+          renderRateWidget();
+        }, "Отметка возвращена"),
+      });
+    }).finally(() => { rateBusy = false; });
+  };
+
+  return layer;
+}
+
+/** Показывает rateQueue[0]. Пустая очередь — виджета нет: оценивать больше
+    нечего, и показывать пустую карточку незачем. */
+function renderRateWidget() {
+  const box = $("rateWidget");
+  const mv = rateQueue[0];
+  if (!mv || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
   box.hidden = false;
-  // Анимация появления — только когда фильм ДЕЙСТВИТЕЛЬНО сменился.
-  // renderRateWidget зовётся из syncRateWidget на каждой навигации, и без
-  // этой проверки карточка моргала бы при любой смене экрана, показывая
-  // всё тот же фильм.
-  if (rateShownId !== mv.kinopoiskId) {
-    rateShownId = mv.kinopoiskId;
-    // Перезапуск анимации (см. .rw-swapping в styles.css): снять класс,
-    // заставить браузер пересчитать раскладку и навесить заново — иначе обе
-    // операции схлопнутся в один кадр и анимация не стартует.
-    box.classList.remove("rw-swapping");
-    void box.offsetWidth;
-    box.classList.add("rw-swapping");
-  }
+
+  const current = box.querySelector(".rw-layer:not(.rw-out)");
+  // Фильм не менялся — перерисовывать нечего. renderRateWidget зовётся из
+  // syncRateWidget на каждой навигации, и без этой проверки карточка
+  // пересобиралась бы (и дёргалась анимацией) при любой смене экрана.
+  if (current && rateShownId === mv.kinopoiskId) return;
+  rateShownId = mv.kinopoiskId;
+
+  // Подчищаем слои ПРОШЛОЙ смены, если она не убралась сама. Уборка висит на
+  // промисе анимации, а в фоновой вкладке браузер не выдаёт кадров: анимация
+  // не доигрывает, finished не наступает, и уходящий слой остаётся в DOM.
+  // Человек, свернувший вкладку посреди смены, вернулся бы к двум карточкам
+  // друг на друге, а при следующих сменах их копилось бы сколько угодно.
+  box.querySelectorAll(".rw-layer.rw-out").forEach(l => l.remove());
+
+  const next = buildRateLayer(mv);
+  next.classList.add("rw-in");
+  box.append(next);
+  if (!current) return;   // первое появление — уезжать нечему
+
+  // Старый слой уезжает вверх и убирается, когда доиграет. Ждём именно
+  // анимацию, а не таймер: таймер разъедется с CSS при любой правке темпа, а
+  // в prefers-reduced-motion анимация длится .01мс и промис решится сразу.
+  current.classList.remove("rw-in");
+  current.classList.add("rw-out");
+  const done = current.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}));
+  Promise.all(done).then(() => current.remove());
 }
 
 /** forId — id фильма, по которому пришло действие. Сдвигаем очередь, только
@@ -437,12 +492,15 @@ function advanceRateWidget(forId) {
   if (forId != null && (!rateQueue[0] || rateQueue[0].kinopoiskId !== forId)) return;
   rateQueue.shift();
   rateTotal = Math.max(0, (rateTotal || 0) - 1);
-  // Порция кончилась, а неоценённые ещё есть — догружаем следующую. Карточку
-  // на это время ПРЯЧЕМ: иначе весь round-trip на экране висел бы предыдущий
-  // фильм со своими зажжёнными звёздами, и клик по нему перезаписал бы его
-  // оценку, а то и унёс бы фильм из новой порции.
+  // Порция кончилась, а неоценённые ещё есть — догружаем следующую. Виджет на
+  // это время прячем И выбрасываем слои: иначе весь round-trip на экране
+  // висел бы предыдущий фильм, а вернувшись, он ещё и проехал бы анимацией
+  // выхода из устаревшего состояния.
   if (!rateQueue.length && rateTotal > 0) {
-    $("rateWidget").hidden = true;
+    const box = $("rateWidget");
+    box.hidden = true;
+    box.querySelectorAll(".rw-layer").forEach(l => l.remove());
+    rateShownId = null;
     loadRateQueue().then(renderRateWidget);
     return;
   }
@@ -450,33 +508,7 @@ function advanceRateWidget(forId) {
 }
 
 $("rateWidgetCloseBtn").onclick = () => dismissRateWidget();
-$("rateWidgetSkipBtn").onclick = () => {
-  const mv = rateQueue[0];
-  if (!mv || rateBusy) return;   // второй клик, пока первый в полёте
-  rateBusy = true;
-  const kinopoiskId = mv.kinopoiskId;
-  const watchedAt = mv.watchedAt;   // исходная дата — для «Отменить», см. ниже
-  act(async () => {
-    await api(`/movies/${kinopoiskId}/watched`, { method: "DELETE" });
-    advanceRateWidget(kinopoiskId);
-    // В личный список фильм не возвращаем: к моменту, когда его видит виджет,
-    // запись из personal_list уже удалена отметкой просмотра, и была ли она
-    // там вообще — узнать нечем (см. дизайн). «Отменить» возвращает ровно то,
-    // что мы забрали, — отметку просмотра.
-    snack("Убрано из просмотренных", {
-      label: "Отменить",
-      // watchedAt обязателен: DELETE выше обнулил дату просмотра, и без неё
-      // сервер проставил бы сегодняшнюю — фильм, отмеченный пару лет назад,
-      // уехал бы в начало «Просмотрено», и вернуть его было бы нечем.
-      onClick: () => act(async () => {
-        await api(`/movies/${kinopoiskId}/watched`, { method: "POST", body: { watchedAt } });
-        rateQueue.unshift(mv);
-        rateTotal = (rateTotal || 0) + 1;
-        renderRateWidget();
-      }, "Отметка возвращена"),
-    });
-  }).finally(() => { rateBusy = false; });
-};
+
 
 // Хэши личных разделов — без входа на них смотреть нечего (данные конкретно
 // ЭТОГО пользователя): комната, история/личный список и их розыгрыш,
@@ -1878,9 +1910,11 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
         // Оценка поменялась ВНЕ виджета (модалка «Фильм», кружок на плитке,
         // вкладка «Просмотрено») — его очередь устарела, иначе он предложит
         // уже оценённый фильм с пустой шкалой и завысит «ещё N». Свою
-        // собственную шкалу исключаем: она правит ровно тот фильм, который
-        // виджет сейчас и показывает, и очередь он сдвинет сам.
-        if (container.id !== "rateWidgetStars") invalidateRateQueue();
+        // собственную шкалу исключаем по классу контейнера (.rw-stars): она
+        // правит ровно тот фильм, который виджет сейчас и показывает, и
+        // очередь он сдвинет сам. По классу, а не по id — слоёв бывает два,
+        // и уникальный id им не раздать.
+        if (!container.classList.contains("rw-stars")) invalidateRateQueue();
       }, score === i ? "Оценка снята" : "Оценка сохранена");
     };
     stars.push(btn);
