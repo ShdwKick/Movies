@@ -483,7 +483,16 @@ select{
    hidden (жанров нет вовсе), controls просто остаются у правого края, как
    раньше. #showcaseFlatControls целиком прячется в виде «По жанрам» —
    сортировка/фильтр общего списка там ни на что не влияют. */
-.showcase-toolbar{display:flex;justify-content:flex-end;align-items:center;gap:.6rem}
+/* flex-wrap:wrap — ОБЯЗАТЕЛЕН вместе с justify-content:flex-end. Без него
+   нехватка места выдавливает содержимое за ЛЕВУЮ границу (первый
+   переключатель уезжал на -172px при контейнере 506px): прижатый к правому
+   краю ряд переполняется влево, а туда нельзя ни доскроллить, ни дотянуться
+   — scrollWidth такое переполнение даже не показывает, поэтому дефект и не
+   ловился. Раньше перенос включался только в медиазапросе ниже (≤30rem), и
+   между ~480px и ~700px кнопки «Все фильмы»/«Подборки» просто обрезались.
+   Теперь ряд переносится на любой ширине, а медиазапрос отвечает только за
+   телефонную раскладку в три ряда во всю ширину. */
+.showcase-toolbar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.6rem}
 /* Сортировка/фильтр «Что мы смотрели»/«Мой список» (см. watchedControls/
    myListControls в index.html) — тем же приёмом, что и у showcase-toolbar
    выше: прижаты к правому краю, а не растянуты от левого вместе с
@@ -499,7 +508,7 @@ select{
    (кнопки делят её поровну, flex:1, как у .room-actions-row), сортировка/
    чип — ниже, прижаты вправо, как и были. */
 @media(max-width:30rem){
-  .showcase-toolbar{flex-wrap:wrap}
+  /* flex-wrap тут больше не нужен — он теперь безусловный (см. выше). */
   #showcaseViewToggle{width:100%;margin-right:0}
   #showcaseViewToggle button, #showcaseViewToggleExtra button{flex:1;padding:7px 6px;font-size:12px}
   #showcaseViewToggleExtra{width:100%}
@@ -968,17 +977,22 @@ body.modal-open #rateWidget{display:none}
    проявляется, текст со звёздами подъезжает снизу. Класс навешивает
    renderRateWidget с принудительным reflow, иначе снятие и возврат в одном
    кадре браузер схлопнет и анимация не перезапустится.
-   rise — уже существующий в этом файле keyframe подъезда (им же появляются
-   карточки комнат и полки жанров), своего не заводим. Постеру он не годится:
-   .rw-poster растянут на inset:0, и сдвиг на 10px открыл бы полоску пустоты
-   у верхнего края — ему только прозрачность.
+   Сначала переиспользовали общий keyframe rise (.35s, подъезд на 10px), но
+   этого оказалось мало — смена читалась как рывок. Теперь свои два: постер
+   проявляется и оседает с 1.06 (масштаб, а не сдвиг — .rw-poster растянут на
+   inset:0, и сдвиг открыл бы полоску пустоты у края, а увеличенный постер
+   просто обрезается по overflow:hidden), текст подъезжает с 18px.
    Анимируем исключительно opacity и transform — требование
    Design/motion.md. prefers-reduced-motion гасится общим свитчем внизу
    файла, и состояние покоя тут осмысленное: both оставляет слои в их
    естественном виде, то есть фильм просто появляется без движения. */
-@keyframes rw-fade{from{opacity:0}}
-#rateWidget.rw-swapping .rw-poster{animation:rw-fade .35s var(--ease-emph-dec) both}
-#rateWidget.rw-swapping .rw-body{animation:rise .35s var(--ease-emph-dec) both}
+@keyframes rw-poster-in{from{opacity:0;transform:scale(1.06)}}
+@keyframes rw-body-in{from{opacity:0;transform:translateY(18px)}}
+#rateWidget.rw-swapping .rw-poster{animation:rw-poster-in .55s var(--ease-emph-dec) both}
+/* Текст трогается на 0,08 с позже постера. Одновременный старт читается как
+   одно резкое мигание; сдвиг даёт ощущение, что карточка собирается, а не
+   подменяется. */
+#rateWidget.rw-swapping .rw-body{animation:rw-body-in .5s var(--ease-emph-dec) .08s both}
 
 /* ===================== РОЗЫГРЫШ ===================== */
 /* «Выбрать случайный» — единственное реальное ДЕЙСТВИЕ на этом экране (метод
