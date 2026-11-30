@@ -617,21 +617,41 @@ const stmt = {
   // Порядок watched_at DESC: честно оценить можно то, что помнишь, и
   // недавние же чаще всего оказываются случайными авто-отметками с кнопки
   // «Смотреть».
+  // Виджет спрашивает про ДВЕ разные вещи, и это один запрос с OR:
+  //   pending=1 — «начал смотреть, но не подтвердил». Спрашиваем только про
+  //     начатое РАНЬШЕ текущего захода (?2 = момент загрузки страницы у
+  //     клиента): иначе человека спросили бы про фильм, который он открыл
+  //     минуту назад и ещё смотрит. postponed < 3 — правило трёх
+  //     откладываний, после него молча перестаём спрашивать.
+  //   pending=0 — «просмотрено, но не оценено»: отметки из комнаты, импорта
+  //     и старые записи, сделанные прежним поведением кнопки «Смотреть».
+  // Сортировка по COALESCE(started_at, watched_at): у двух популяций разные
+  // «когда это случилось», а недавние нужны первыми в обеих.
   unratedList: db.prepare(`
-    SELECT mm.kinopoisk_id, mm.watched_at, mv.title, mv.year, mv.poster_url, mv.genres
+    SELECT mm.kinopoisk_id, mm.watched_at, mm.watched = 0 AS pending,
+           mv.title, mv.year, mv.poster_url, mv.genres
       FROM movie_marks mm JOIN movies mv ON mv.kinopoisk_id = mm.kinopoisk_id
-     WHERE mm.user_id = ? AND mm.watched = 1 AND mm.score IS NULL
-     ORDER BY mm.watched_at DESC
-     LIMIT ?`),
+     WHERE mm.user_id = ?1
+       AND ((mm.started_at IS NOT NULL AND mm.watched = 0 AND mm.score IS NULL
+             AND mm.postponed < 3 AND mm.started_at < ?2)
+         OR (mm.watched = 1 AND mm.score IS NULL))
+     ORDER BY COALESCE(mm.started_at, mm.watched_at) DESC
+     LIMIT ?3`),
   // Тот же JOIN, что и в unratedList выше, хотя movies тут не нужна: без него
   // отметка без строки в кэше фильмов попала бы в total, но не в выдачу — и
   // фронт, видя «total > 0» при пустой порции, запрашивал бы её снова на
   // каждой смене экрана. Сейчас таких отметок взяться неоткуда (все пути
   // идут через ensureMovieCached), это запас прочности.
+  // Тот же WHERE и тот же JOIN, что у unratedList: иначе total разойдётся с
+  // выдачей, а виджет, видя «total > 0» при пустой порции, запрашивал бы её
+  // снова на каждой смене экрана.
   unratedCount: db.prepare(`
     SELECT COUNT(*) AS n
       FROM movie_marks mm JOIN movies mv ON mv.kinopoisk_id = mm.kinopoisk_id
-     WHERE mm.user_id = ? AND mm.watched = 1 AND mm.score IS NULL`),
+     WHERE mm.user_id = ?1
+       AND ((mm.started_at IS NOT NULL AND mm.watched = 0 AND mm.score IS NULL
+             AND mm.postponed < 3 AND mm.started_at < ?2)
+         OR (mm.watched = 1 AND mm.score IS NULL))`),
 
   // Кандидаты розыгрыша по личному списку (POST /my-list/draw) — тот же
   // принцип, что у queuedMovies выше, но без веса: у personal_list его
@@ -2616,7 +2636,14 @@ async function api(req, res, seg, user, query) {
   if (seg.length === 2 && seg[1] === "unrated") {
     if (m !== "GET") return json(res, 405, { error: "method not allowed" });
     const limit = Math.min(50, Math.max(1, parseInt(query.get("limit"), 10) || 10));
-    const rows = stmt.unratedList.all(user.id, limit);
+    // Момент загрузки страницы у клиента — «следующий заход» понятие чисто
+    // клиентское, сервер сессий не ведёт. Чужим часам не доверяем: своё
+    // будущее не берём, иначе человека спросили бы про только что начатый
+    // фильм, а при отсутствии параметра — просто «сейчас».
+    const asked = parseInt(query.get("startedBefore"), 10);
+    const ts = now();
+    const startedBefore = Number.isFinite(asked) && asked > 0 && asked <= ts ? asked : ts;
+    const rows = stmt.unratedList.all(user.id, startedBefore, limit);
     return json(res, 200, {
       movies: rows.map(r => ({
         kinopoiskId: r.kinopoisk_id,
@@ -2624,6 +2651,9 @@ async function api(req, res, seg, user, query) {
         year: r.year,
         posterUrl: r.poster_url,
         genres: JSON.parse(r.genres || "[]"),
+        // true — «начал, но не подтвердил»: виджет спросит «Посмотрели?».
+        // false — «просмотрено без оценки»: спросит просто оценку.
+        pending: !!r.pending,
         // Нужна «Отмене» после «Не смотрел»: DELETE обнуляет watched_at, и
         // без исходной даты повторный POST проставил бы сегодняшнюю — фильм
         // многолетней давности уехал бы в начало «Просмотрено». См. POST
@@ -2631,7 +2661,7 @@ async function api(req, res, seg, user, query) {
         watchedAt: r.watched_at,
       })),
       // Всего неоценённых, не длина порции — виджету нужно показать «ещё N».
-      total: stmt.unratedCount.get(user.id).n,
+      total: stmt.unratedCount.get(user.id, startedBefore).n,
     });
   }
 
