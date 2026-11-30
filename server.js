@@ -186,6 +186,14 @@ db.exec(`
     watched_at    INTEGER,
     score         INTEGER,          -- 1..10, привычная шкала кинопоиска/IMDb
     rated_at      INTEGER,
+    -- «нажал Смотреть». НЕ watched_at: открыть фильм — ещё не посмотреть его,
+    -- особенно если это сериал или человек закрыл вкладку через минуту.
+    -- watched ставится только после подтверждения (см. виджет оценки).
+    started_at    INTEGER,
+    -- сколько раз человек ответил «Ещё нет» на вопрос «посмотрели?». На
+    -- третьем разе перестаём спрашивать — иначе брошенный сериал возвращался
+    -- бы вечно.
+    postponed     INTEGER NOT NULL DEFAULT 0,
     updated_at    INTEGER NOT NULL,
     PRIMARY KEY (user_id, kinopoisk_id)
   );
@@ -340,6 +348,8 @@ db.exec(`
 for (const sql of [
   "ALTER TABLE room_movies ADD COLUMN watched_at INTEGER",
   "ALTER TABLE room_movies ADD COLUMN watched_by TEXT",
+  "ALTER TABLE movie_marks ADD COLUMN started_at INTEGER",
+  "ALTER TABLE movie_marks ADD COLUMN postponed INTEGER NOT NULL DEFAULT 0",
 ]) {
   try { db.exec(sql); } catch { /* уже есть */ }
 }
@@ -544,6 +554,21 @@ const stmt = {
       watched = 1,
       watched_at = COALESCE(movie_marks.watched_at, excluded.watched_at),
       updated_at = excluded.updated_at`),
+  // «Нажал Смотреть». COALESCE на started_at принципиален: повторное
+  // нажатие НЕ должно сдвигать дату, иначе фильм всегда «начат только что» и
+  // никогда не доживёт до «следующего захода», когда про него спросят.
+  markSetStarted: db.prepare(`
+    INSERT INTO movie_marks (user_id, kinopoisk_id, started_at, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, kinopoisk_id) DO UPDATE SET
+      started_at = COALESCE(movie_marks.started_at, excluded.started_at),
+      updated_at = excluded.updated_at`),
+  // «Ещё нет» в виджете. Строка к этому моменту заведомо есть (её создал
+  // markSetStarted), поэтому UPDATE, а не апсерт.
+  markPostpone: db.prepare(`
+    UPDATE movie_marks SET postponed = postponed + 1, updated_at = ?
+     WHERE user_id = ? AND kinopoisk_id = ?`),
+
   // «Убрать из просмотренных» (случайно нажали «Отметить просмотренным») —
   // симметрично DELETE .../rating ниже: сбрасывает только watched/watched_at,
   // score/rated_at не трогает (оценка — независимый факт, см. markSetRating).
@@ -1894,6 +1919,13 @@ async function resolveImdbEntry(entry) {
 function applyRatedMark(userId, kinopoiskId, score, ts) {
   stmt.markSetWatched.run(userId, kinopoiskId, ts, ts);
   if (score != null) stmt.markSetRating.run(userId, kinopoiskId, score, ts, ts);
+  // Оценка означает просмотр, а просмотр означает, что «хочу посмотреть»
+  // больше не правда. Раньше запись из personal_list удалял POST
+  // /movies/:id/watched, который дёргала кнопка «Смотреть»; теперь она его не
+  // зовёт (только отмечает started_at), и без этой строки подтверждённый
+  // оценкой фильм остался бы в списке навсегда. Импорт оценок из
+  // IMDb/Кинопоиска идёт через эту же функцию — там удаление тоже верное.
+  stmt.personalListDelete.run(userId, kinopoiskId);
 }
 
 /** «Буду смотреть» → personal_list, но НЕ безусловно — пользователь явно
@@ -2637,6 +2669,23 @@ async function api(req, res, seg, user, query) {
       return json(res, 200, { mark: markPayload(stmt.markGet.get(user.id, kpId)) });
     }
     return json(res, 405, { error: "method not allowed" });
+  }
+
+  // ── «начал смотреть» и «ещё не посмотрел» ───────────────────
+  // POST .../started — кнопка «Смотреть». Ничего не утверждает: открытие
+  // фильма не признак просмотра, поэтому watched не трогаем и из
+  // personal_list ничего не удаляем (фильм остаётся в «Хочу посмотреть» до
+  // подтверждения). Подтверждает человек — оценкой в виджете.
+  // POST .../postpone — «Ещё нет» в том же виджете.
+  if (seg.length === 4 && seg[1] === "movies" && (seg[3] === "started" || seg[3] === "postpone")) {
+    const kpId = parseInt(seg[2], 10);
+    if (!Number.isFinite(kpId)) return json(res, 400, { error: "bad kinopoiskId" });
+    if (!stmt.movieByKpId.get(kpId)) return json(res, 404, { error: "not found" });
+    if (m !== "POST") return json(res, 405, { error: "method not allowed" });
+    const ts = now();
+    if (seg[3] === "started") stmt.markSetStarted.run(user.id, kpId, ts, ts);
+    else stmt.markPostpone.run(ts, user.id, kpId);
+    return json(res, 200, { mark: markPayload(stmt.markGet.get(user.id, kpId)) });
   }
 
   // ── личный список на просмотр (глобально, без привязки к комнате) ─
