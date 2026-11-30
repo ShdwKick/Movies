@@ -73,7 +73,7 @@ let snackTimer = null;
 /** action — необязательный {label, onClick}: рядом с текстом появляется
     кнопка, клик по ней зовёт onClick и сразу убирает снек. Пока нужна
     единственному месту, где снек не просто сообщает, а предлагает действие —
-    «Отменить» у авто-отметки просмотра (см. openAndMarkWatched).
+    «Отменить» у кнопки «Не смотрел» в виджете оценки.
     .has-action переключает pointer-events (см. styles.css): обычный снек
     обязан оставаться «сквозным» — он висит по центру поверх контента и иначе
     перехватывал бы клики по странице, — а снек с кнопкой наоборот, иначе на
@@ -303,12 +303,16 @@ function showOnly(id) {
 // Зачем: после правки buildRecommendations просмотр без оценки весит 0, то
 // есть профиль жанров двигают ТОЛЬКО настоящие оценки — их надо где-то
 // собирать. И отдельно: «Не смотрел» вычищает случайные авто-отметки, которые
-// ставит кнопка «Смотреть» (openAndMarkWatched), а они иначе просто копятся.
+// ставили раньше, до перехода на подтверждение (см. openAndWatch).
 //
 // Очередь держим порциями: GET /unrated отдаёт первые RATE_BATCH штук и
 // ОБЩЕЕ число (для «ещё N»), после каждого действия подставляется следующий
 // фильм из порции, кончилась порция — догружаем следующую.
 const RATE_BATCH = 10;
+// Момент загрузки страницы. Константа модуля, а не Date.now() на каждый
+// запрос: «следующий заход» иначе наступал бы прямо в текущем, и человека
+// спрашивали бы про фильм, который он открыл минуту назад и ещё смотрит.
+const RATE_SESSION_START = Date.now();
 const RATE_DISMISS_KEY = "movies.rateWidgetClosed";
 
 let rateQueue = [];        // текущая порция неоценённых
@@ -365,7 +369,8 @@ async function loadRateQueue() {
   if (rateLoading) return;   // флаг держит ровно текущую загрузку
   rateLoading = true;
   try {
-    const data = await api(`/unrated?limit=${RATE_BATCH}`, { silentAuth: true });
+    const data = await api(
+      `/unrated?limit=${RATE_BATCH}&startedBefore=${RATE_SESSION_START}`, { silentAuth: true });
     rateQueue = data.movies;
     rateTotal = data.total;
     rateFailed = false;
@@ -399,6 +404,9 @@ function buildRateLayer(mv) {
   // литерал для url(...).
   layer.querySelector(".rw-poster").style.backgroundImage =
     mv.posterUrl ? `url(${JSON.stringify(mv.posterUrl)})` : "";
+  // Две популяции, одна карточка: у начатого спрашиваем, посмотрел ли он
+  // вообще, у просмотренного без оценки — только оценку (см. /api/unrated).
+  layer.querySelector(".rw-kicker").textContent = mv.pending ? "Посмотрели?" : "Оцените";
   layer.querySelector(".title").textContent = mv.title;
   layer.querySelector(".sub").textContent =
     [mv.year, (mv.genres || []).join(", ")].filter(Boolean).join(" · ");
@@ -419,11 +427,25 @@ function buildRateLayer(mv) {
   const rest = (rateTotal || 0) - 1;
   layer.querySelector(".rw-rest").textContent = rest > 0 ? `ещё ${rest}` : "";
 
-  layer.querySelector(".rw-skip").onclick = () => {
+  // Отрицательный ответ у двух популяций разный. У начатого это «Ещё нет» —
+  // фильм никуда не девается, просто спросим в следующий заход; на третьем
+  // откладывании бэк перестаёт его отдавать, чтобы брошенный сериал не
+  // возвращался вечно. У просмотренного — «Не смотрел», снимающее отметку.
+  const skipBtn = layer.querySelector(".rw-skip");
+  skipBtn.textContent = mv.pending ? "Ещё нет" : "Не смотрел";
+  skipBtn.onclick = () => {
     if (rateBusy) return;   // второй клик, пока первый в полёте
     rateBusy = true;
     const kinopoiskId = mv.kinopoiskId;
     const watchedAt = mv.watchedAt;   // исходная дата — для «Отменить», см. ниже
+    if (mv.pending) {
+      // Снека нет: человек не сделал ничего, что хотелось бы отменить.
+      act(async () => {
+        await api(`/movies/${kinopoiskId}/postpone`, { method: "POST" });
+        advanceRateWidget(kinopoiskId);
+      }).finally(() => { rateBusy = false; });
+      return;
+    }
     act(async () => {
       await api(`/movies/${kinopoiskId}/watched`, { method: "DELETE" });
       advanceRateWidget(kinopoiskId);
@@ -1191,82 +1213,34 @@ const PLAY_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8
 // что у #addMovieBtn в шапке комнаты.
 const PLUS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
 
-/** «Смотреть» = просмотрено. Открывает фильм на kinopoisk.cx и в фоне
-    отмечает его просмотренным. Раньше отметку надо было ставить вторым
-    действием через меню плитки — её почти никто не ставил, и история
-    оставалась пустой, а на ней держатся рекомендации (buildRecommendations
-    на бэке).
+/** «Смотреть» открывает фильм и запоминает, что его НАЧАЛИ. Просмотр при
+    этом не утверждается: открыть фильм — ещё не посмотреть его. Раньше тут
+    сразу ставился watched, и клик «гляну, что это» на витрине отправлял фильм
+    в историю; вместе с этим уходили и заплатки, которые чинили следствия, —
+    снек «Отмечено просмотренным» с «Отменить», возврат в личный список и
+    восстановление исходной даты просмотра. Теперь подтверждает человек:
+    виджет оценки при следующем заходе спрашивает «Посмотрели?», и звезда
+    отвечает на это вместе с оценкой (PUT /rating сам ставит watched).
 
-    window.open — ПЕРВЫМ делом и синхронно. Вынеси его за await, и
-    блокировщик всплывающих окон зарежет вкладку: открытие перестанет быть
+    window.open — ПЕРВЫМ делом и синхронно: вынеси его за await, и блокировщик
+    всплывающих окон зарежет вкладку, потому что открытие перестанет быть
     прямым следствием клика.
 
     Анонима не трогаем совсем — ни запроса, ни requireAuth(): плей есть и на
-    публичной витрине, и в комнате по ссылке, и уводить гостя на вход за то,
-    что он нажал «посмотреть», — не то, о чём он просил.
+    публичной витрине, и уводить гостя на вход за «посмотреть» не то, о чём он
+    просил.
 
-    Уже отмеченный фильм не трогаем: повторный POST лишний (бэк и так не
-    перезапишет watched_at, там COALESCE), а снек с «Отменить» прямо вреден —
-    отмена сняла бы отметку, которую человек поставил сам когда-то раньше.
-
-    Список под курсором НЕ перечитываем: на «Хочу посмотреть» фильм после
-    отметки уезжает из списка, и перерисовка выдернула бы плитку из-под
-    пальца ровно тогда, когда открывается новая вкладка. Плитка живёт до
-    следующего перехода, onMarked обновляет только её саму. Зовётся и после
-    отметки, и после отмены — mv меняется в обе стороны. */
-function openAndMarkWatched(mv, onMarked) {
+    Запрос тихий, без act() и без снека: человек ничего не утверждал, отменять
+    нечего, а падение фонового запроса не его забота. Повторные нажатия
+    безвредны — started_at на бэке не сдвигается (COALESCE в markSetStarted). */
+function openAndWatch(mv) {
   window.open(kinopoiskCxUrl(mv.kinopoiskId), "_blank", "noopener");
   if (!auth || !auth.isAuthenticated()) return;
-  if (mv.watched) return;
-  const kinopoiskId = mv.kinopoiskId;
-  // Запоминаем ДО запроса: POST .../watched на бэке убирает фильм из
-  // personal_list («хочу посмотреть» перестало быть правдой), а DELETE его
-  // туда умышленно не возвращает — значит, вернуть его при отмене должны мы
-  // сами, иначе «Отменить» молча терял бы фильм из списка. Строгое === true:
-  // поле отдают не все источники (витрина/комната его не знают), undefined —
-  // это «не знаем», а не «да».
-  const wasInMyList = mv.inMyList === true;
-  act(async () => {
-    await api(`/movies/${kinopoiskId}/watched`, { method: "POST" });
-    mv.watched = true;
-    mv.inMyList = false;
-    if (onMarked) onMarked();
-    snack("Отмечено просмотренным", {
-      label: "Отменить",
-      // Порядок именно такой: СНАЧАЛА вернуть в список, потом снять отметку.
-      // POST /my-list проходит через ensureMovieCached на бэке и может упасть
-      // (нет ключа poiskkino.dev, кончилась суточная квота, у фильма ещё не
-      // подтянулись подробности после импорта). Сделай мы DELETE первым —
-      // падение второго запроса оставило бы фильм нигде: ни в просмотренных,
-      // ни в списке. В этом порядке худшее, что бывает, — «отменить не
-      // вышло, фильм так и остался просмотренным», и человек видит причину.
-      onClick: () => act(async () => {
-        if (wasInMyList) await api("/my-list", { method: "POST", body: { kinopoiskId } });
-        await api(`/movies/${kinopoiskId}/watched`, { method: "DELETE" });
-        mv.watched = false;
-        mv.inMyList = wasInMyList;
-        if (onMarked) onMarked();
-      }, "Отметка снята"),
-    });
-  });
+  api(`/movies/${mv.kinopoiskId}/started`, { method: "POST", silentAuth: true })
+    .catch(() => { /* фоновая отметка, человек её не просил — молчим */ });
 }
 
-/** Меню плитки, умеющее пересобраться на месте. build() возвращает свежий
-    узел меню. Нужно «Смотреть» (openAndMarkWatched выше): оно меняет
-    mv.watched, не перечитывая список, а набор пунктов у renderCardMenu
-    статичен — сам бы не обновился, и «Отметить просмотренным» так и висело бы
-    на уже просмотренном фильме. rerenderMenu возвращает НОВЫЙ узел: тот, кто
-    держит ссылку, обязан её обновить, иначе во второй раз пересобирал бы
-    оторванный от DOM узел. Тот же контракт, что и у renderAddToMenu ниже. */
-function selfRerenderingMenu(build) {
-  const wrap = build();
-  wrap.rerenderMenu = () => {
-    const next = selfRerenderingMenu(build);
-    wrap.replaceWith(next);
-    return next;
-  };
-  return wrap;
-}
+
 
 /** Единая компактная карточка фильма — постер (с меню действий, бейджем в
     правом верхнем углу поверх обложки), кружок личной оценки слева от
@@ -1354,20 +1328,10 @@ function renderMovieTile(mv, opts = {}) {
   watchBtn.title = "Смотреть";
   watchBtn.setAttribute("aria-label", "Смотреть");
   watchBtn.innerHTML = PLAY_ICON;
-  // «Смотреть» заодно отмечает просмотр (см. openAndMarkWatched). Список при
-  // этом не перечитываем — обновляем только меню ЭТОЙ плитки, чтобы пункт в
-  // нём не остался устаревшим. Узел ищем в DOM каждый раз, а не держим в
-  // переменной: меню умеет пересобираться и по своим же пунктам («В личный
-  // список» и т.п. внутри renderAddToMenu), и тогда запомненная ссылка
-  // указывала бы на оторванный от DOM узел — replaceWith на нём молча ничего
-  // не делает, и пункт так и остался бы устаревшим.
-  watchBtn.onclick = e => {
-    e.stopPropagation();
-    openAndMarkWatched(mv, () => {
-      const current = posterWrap.querySelector(".menu-wrap");
-      if (current && current.rerenderMenu) current.rerenderMenu();
-    });
-  };
+  // «Смотреть» только открывает фильм и запоминает, что его начали (см.
+  // openAndWatch) — состояние карточки от этого не меняется, пересобирать
+  // меню больше незачем.
+  watchBtn.onclick = e => { e.stopPropagation(); openAndWatch(mv); };
   tile.querySelector(".movie-tile-title-row").append(watchBtn);
 
   return tile;
@@ -1445,14 +1409,8 @@ function renderMovieInfoModal(mv, rooms, onChange, friendsMarks) {
   // ним просто некуда раскрыть .menu, не вылезая за левый край окна.
   const menuWrapBox = $("movieInfoModalMenuWrap");
   menuWrapBox.textContent = "";
-  // Тот же приём, что у плитки (renderMovieTile): «Смотреть» отмечает просмотр
-  // и пересобирает меню модалки, чтобы пункт в нём не остался устаревшим.
-  // Узел держим в let — пересборка возвращает новый.
-  let infoMenuNode = renderAddToMenu(mv, rooms, onChange);
-  menuWrapBox.append(infoMenuNode);
-  body.querySelector("#movieInfoWatchBtn").onclick = () => openAndMarkWatched(mv, () => {
-    if (infoMenuNode && infoMenuNode.rerenderMenu) infoMenuNode = infoMenuNode.rerenderMenu();
-  });
+  menuWrapBox.append(renderAddToMenu(mv, rooms, onChange));
+  body.querySelector("#movieInfoWatchBtn").onclick = () => openAndWatch(mv);
   body.querySelector("#movieInfoKpBtn").onclick = () => window.open(kinopoiskRuUrl(mv.kinopoiskId), "_blank", "noopener");
   $("movieInfoShareBtn").onclick = () => copyShareLink(mv.kinopoiskId);
   body.querySelector("#movieInfoKpIdBtn").onclick = () => copyKinopoiskId(mv.kinopoiskId);
@@ -2117,13 +2075,10 @@ function renderAddToMenu(mv, rooms, onChange, opts = {}) {
   const kinopoiskId = mv.kinopoiskId;
   const withWatched = opts.withWatched !== false;
   let wrap;
-  // Возвращает НОВЫЙ узел — тот же контракт, что у selfRerenderingMenu выше:
-  // renderMovieTile держит ссылку на меню ради «Смотреть» и должен её обновить.
-  const rerenderMenu = () => {
-    const next = renderAddToMenu(mv, rooms, onChange, opts);
-    wrap.replaceWith(next);
-    return next;
-  };
+  // Пересобирает меню на месте: набор пунктов собирается статичным массивом
+  // при первом открытии, поэтому после переключения watched/inMyList своими
+  // же пунктами меню надо построить заново (см. комментарий выше).
+  const rerenderMenu = () => { wrap.replaceWith(renderAddToMenu(mv, rooms, onChange, opts)); };
   const watchedItem = mv.watched
     ? {
         label: "Убрать из просмотренных", danger: true,
@@ -2202,7 +2157,6 @@ function renderAddToMenu(mv, rooms, onChange, opts = {}) {
     myListItem,
   );
   wrap = renderCardMenu(items);
-  wrap.rerenderMenu = rerenderMenu;
   return wrap;
 }
 
@@ -2213,7 +2167,7 @@ function renderAddToMenu(mv, rooms, onChange, opts = {}) {
 function renderMovieCard(rm, room) {
   // watched — из rm.mark (markSummary на бэке), во вложенный movie его не
   // домешивают (там только avgScore/ratingCount/myScore/inMyList, см.
-  // server.js). Без этого openAndMarkWatched приняла бы уже просмотренный
+  // server.js). Без этого карточка предлагала бы уже просмотренный
   // фильм за непросмотренный, отметила бы его заново и предложила
   // «Отменить» — а отмена снимает ГЛОБАЛЬНУЮ отметку вместе с датой
   // просмотра (markSetUnwatched обнуляет watched_at), то есть стёрла бы
@@ -3611,11 +3565,9 @@ function showDrawResult(candidates, resultId) {
   // никто не читает.
   // kinopoiskId берём из resultId, а не из mv: выше у mv есть защитная ветка
   // `|| {}` на случай рассинхрона с сервером, и в ней ссылка собралась бы на
-  // film/undefined. Объект создаём ОДИН раз, а не на каждый клик:
-  // openAndMarkWatched пишет в него watched = true, и только так повторное
-  // нажатие не отправит второй POST и не предложит второе «Отменить».
-  const drawWatchMv = { ...mv, kinopoiskId: resultId, inMyList: isMyList };
-  $("drawKpBtn").onclick = () => openAndMarkWatched(drawWatchMv);
+  // film/undefined. Кнопка «Отметить просмотренным» рядом осталась — это
+  // путь подтвердить просмотр, не открывая сторонний сайт.
+  $("drawKpBtn").onclick = () => openAndWatch({ kinopoiskId: resultId });
   $("drawWatchedBtn").onclick = () => act(async () => {
     if (isMyList) {
       await api(`/movies/${resultId}/watched`, { method: "POST" });
@@ -3778,9 +3730,8 @@ function renderWatchedInto(container, items, onChange) {
   for (const it of items) {
     // watched: true — вручную. watchedList на бэке не тащит подзапрос
     // my_watched (все строки тут и так watched=1), поэтому moviePayload
-    // оставляет поле undefined, а openAndMarkWatched приняла бы это за «не
-    // отмечен» и отметила бы заново — со снеком «Отменить», которым можно
-    // было бы случайно снять давнюю, настоящую отметку.
+    // оставляет поле undefined, а меню плитки сочло бы фильм непросмотренным
+    // и предложило бы отметить его заново.
     const mv = Object.assign(it.movie, { myScore: it.myScore, watched: true });
     const menu = renderCardMenu([
       {
@@ -3852,9 +3803,8 @@ function renderMyListInto(container, items, onChange) {
     // inMyList: true — вручную, как и watched в renderWatchedInto. Запрос
     // personalList на бэке не тащит подзапрос in_my_list (все строки тут и так
     // ИЗ личного списка), поэтому moviePayload оставляет поле undefined. А
-    // «Отменить» у авто-отметки просмотра (openAndMarkWatched) по нему решает,
-    // возвращать ли фильм в список: POST .../watched его оттуда убирает, DELETE
-    // не возвращает. Без этой строки отмена молча теряла бы фильм из «Хочу
+    // Меню плитки по нему решает, предлагать «В личный список» или «Убрать из
+    // списка». Без этой строки отмена молча теряла бы фильм из «Хочу
     // посмотреть» — ровно там, где ею и будут пользоваться чаще всего.
     const mv = Object.assign(it.movie, { inMyList: true });
     // Обычно фильм в личном списке ещё не просмотрен (глобальная отметка
@@ -3870,8 +3820,9 @@ function renderMyListInto(container, items, onChange) {
       const watchedItem = mv.watched
         ? {
             label: "Убрать из просмотренных", danger: true,
-            // Сначала вернуть в список, потом снять отметку — тот же порядок
-            // и по той же причине, что в «Отменить» у openAndMarkWatched.
+            // Сначала вернуть в список, потом снять отметку: POST /my-list
+            // идёт через ensureMovieCached и может упасть, а в обратном
+            // порядке падение оставило бы фильм нигде.
             // Фильм мог попасть в это состояние двумя путями: через комнату
             // (тогда он из personal_list не уезжал, и POST ниже просто
             // идемпотентно ничего не меняет) или через «Смотреть» на этой же
@@ -3922,10 +3873,7 @@ function renderMyListInto(container, items, onChange) {
         },
       ]);
     };
-    // Меню пересобираемое: «Смотреть» на плитке меняет mv.watched, не
-    // перечитывая список (см. openAndMarkWatched), а статичный набор пунктов
-    // сам бы об этом не узнал.
-    const menu = selfRerenderingMenu(buildMenu);
+    const menu = buildMenu();
     container.append(renderMovieTile(mv, { menu, onChange }));
   }
 }

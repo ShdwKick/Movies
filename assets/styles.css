@@ -937,10 +937,12 @@ body.modal-open #rateWidget{display:none}
       rgba(0,0,0,.92) 0%,rgba(0,0,0,.78) 32%,rgba(0,0,0,.15) 62%,rgba(0,0,0,.28) 100%);
 }
 .rw-head{
-  position:absolute;top:0;left:0;right:0;z-index:3;
-  display:flex;align-items:center;justify-content:space-between;gap:.5rem;
-  padding:.4rem .4rem 0 .9rem;
+  position:absolute;top:0;right:0;z-index:4;
+  display:flex;align-items:center;padding:.4rem .4rem 0 0;
 }
+/* Подпись лежит в слое и едет вместе с фильмом, крестик — в шапке и стоит на
+   месте, поэтому позиционируются они раздельно, а не одним flex-рядом. */
+.rw-kicker{position:absolute;top:.55rem;left:.9rem;z-index:3}
 .rw-kicker{
   font-size:11.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;
   color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);

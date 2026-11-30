@@ -848,7 +848,6 @@
        не должны уезжать вместе с ним — иначе крестик убегает из-под курсора
        ровно тогда, когда в него целятся. -->
   <div class="rw-head">
-    <span class="rw-kicker">Оцените</span>
     <button class="rw-close" id="rateWidgetCloseBtn" type="button" title="Закрыть" aria-label="Закрыть">✕</button>
   </div>
   <!-- Слои вставляет сюда renderRateWidget. Их бывает ДВА одновременно: на
@@ -864,6 +863,9 @@
   <div class="rw-layer">
     <div class="rw-poster"></div>
     <div class="rw-veil"></div>
+    <!-- Подпись в слое, а не в шапке: она зависит от фильма — «Посмотрели?»
+         для начатого и «Оцените» для уже просмотренного без оценки. -->
+    <span class="rw-kicker"></span>
     <div class="rw-body">
       <div class="title"></div>
       <div class="sub"></div>
