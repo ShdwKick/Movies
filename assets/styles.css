@@ -884,8 +884,8 @@ ul.plain li:last-child{border-bottom:0}
   z-index:40;
 }
 #snack.show{transform:translate(-50%,0)}
-/* Снек с кнопкой («Отменить» у авто-отметки просмотра, см. openAndMarkWatched
-   в app.js) обязан принимать клики — в отличие от обычного, которому
+/* Снек с кнопкой («Отменить» у кнопки «Не смотрел» в виджете оценки, см.
+   buildRateLayer в app.js) обязан принимать клики — в отличие от обычного, которому
    pointer-events:none выше не даёт перехватывать клики по странице под ним. */
 #snack.has-action{pointer-events:auto}
 .snack-action{
@@ -942,7 +942,11 @@ body.modal-open #rateWidget{display:none}
 }
 /* Подпись лежит в слое и едет вместе с фильмом, крестик — в шапке и стоит на
    месте, поэтому позиционируются они раздельно, а не одним flex-рядом. */
-.rw-kicker{position:absolute;top:.55rem;left:.9rem;z-index:3}
+/* top подобран так, чтобы центр подписи совпал с центром крестика: тот лежит
+   в .rw-head с padding .4rem и высотой 28px, то есть его центр на 20.4px.
+   Раньше оба были одним flex-рядом с align-items:center, но подпись уехала в
+   слой (она зависит от фильма), и выравнивать их приходится вручную. */
+.rw-kicker{position:absolute;top:.85rem;left:.9rem;z-index:3}
 .rw-kicker{
   font-size:11.5px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;
   color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);
