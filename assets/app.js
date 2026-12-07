@@ -1227,6 +1227,13 @@ const PLAY_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8
 // Кнопка быстрого добавления в комнату (renderMovieResultCard) — тот же плюс,
 // что у #addMovieBtn в шапке комнаты.
 const PLUS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
+// «Принять»/«Отклонить» у входящей заявки в друзья (renderFriendRow) — галка и
+// крестик вместо двух текстовых кнопок: рядом с аватаром две подписи забирали
+// место у имени и логина, то есть у единственного, по чему и решают, принимать
+// заявку или нет (на узких экранах логин прямо обрезался). Смысл самих кнопок
+// держат title и aria-label, см. renderFriendRow.
+const CHECK_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>';
+const CROSS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>';
 
 /** «Смотреть» открывает фильм и запоминает, что его НАЧАЛИ. Просмотр при
     этом не утверждается: открыть фильм — ещё не посмотреть его. Раньше тут
@@ -4047,14 +4054,17 @@ function avatarInitial(name, username) {
     дизайна в профиль уводит клик по ЛЮБОМУ месту строки, и делает это
     .friend-row-link::after — псевдоэлемент, растянутый на всю .friend-row
     (внутрь <a> кнопки положить нельзя, разметка была бы невалидной, см.
-    styles.css). Поэтому .friend-actions лежит ВЫШЕ ссылки по z-index —
-    иначе клик по «Принять» уходил бы в профиль вместо действия.
+    styles.css). Кнопки перекрывают этот псевдоэлемент просто потому, что
+    позиционированы и идут позже в DOM, — z-index у .friend-actions НЕ ставить,
+    почему именно, написано в styles.css.
     href ставим свойством, а не через innerHTML — поэтому тут
     encodeURIComponent (кодирование для URL), а не esc (экранирование для
     HTML); роутер всё равно принимает только [A-Za-z0-9_.-] (см. pubUser).
-    actions — [{label, danger, onClick}], видимые кнопки. opts.menu —
-    готовый renderCardMenu(...), встаёт после кнопок; нужен там, где
-    действие одно и опасное (удаление друга), см. showFriends. */
+    actions — [{label, icon, danger, onClick}], видимые кнопки. С icon это
+    круглая icon-btn, где label уходит в title/aria-label (так сделаны
+    «Принять»/«Отклонить» у заявок), без icon — обычная текстовая .btn.
+    opts.menu — готовый renderCardMenu(...), встаёт после кнопок; нужен там,
+    где действие одно и опасное (удаление друга), см. showFriends. */
 function renderFriendRow(container, person, actions, opts = {}) {
   const li = el("li", "friend-row");
   li.append(el("div", "avatar avatar-sm", avatarInitial(person.name, person.username)));
@@ -4070,8 +4080,17 @@ function renderFriendRow(container, person, actions, opts = {}) {
 
   const right = el("span", "friend-actions");
   for (const a of actions) {
-    const btn = el("button", "btn outlined sm" + (a.danger ? " danger" : ""), a.label);
+    const btn = a.icon
+      ? el("button", "icon-btn xs" + (a.danger ? " danger" : " tonal"))
+      : el("button", "btn outlined sm" + (a.danger ? " danger" : ""), a.label);
     btn.type = "button";
+    if (a.icon) {
+      // Безопасной подписи у круглой кнопки нет — поэтому и title (мышь), и
+      // aria-label (скринридер): без них на экране остался бы голый значок.
+      btn.innerHTML = a.icon;
+      btn.title = a.label;
+      btn.setAttribute("aria-label", a.label);
+    }
     btn.onclick = a.onClick;
     right.append(btn);
   }
@@ -4106,14 +4125,14 @@ async function showFriends() {
   for (const p of incoming) {
     renderFriendRow(incomingList, p, [
       {
-        label: "Принять",
+        label: "Принять заявку", icon: CHECK_ICON,
         onClick: () => act(async () => {
           await api(`/friends/${p.requestId}/accept`, { method: "POST" });
           await showFriends();
         }, "Заявка принята"),
       },
       {
-        label: "Отклонить", danger: true,
+        label: "Отклонить заявку", icon: CROSS_ICON, danger: true,
         onClick: () => act(async () => {
           await api(`/friends/${p.requestId}`, { method: "DELETE" });
           await showFriends();
