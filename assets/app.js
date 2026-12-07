@@ -424,9 +424,11 @@ function buildRateLayer(mv) {
   // Тот же компонент, что в модалке «Фильм» — он сам шлёт PUT/DELETE
   // /movies/:id/rating, своей логики сохранения тут нет.
   renderStarRating(layer.querySelector(".rw-stars"), mv.kinopoiskId, null, score => {
-    // score === null — это СНЯТИЕ оценки: renderStarRating так трактует
-    // повторный клик по той же звезде. Фильм при этом остаётся неоценённым,
-    // поэтому с очереди его не снимаем, иначе он молча уехал бы мимо.
+    // score === null — это СНЯТИЕ оценки. В виджете такого сейчас не бывает:
+    // крестика «Снять оценку» у его шкалы нет, а клик по звезде всегда
+    // ставит оценку (см. renderStarRating). Проверка — сторож на случай,
+    // если снятие тут когда-нибудь появится: фильм остаётся неоценённым,
+    // и с очереди его снимать нельзя, иначе он молча уехал бы мимо.
     if (!score) return;
     // Сверяем id, а не просто сдвигаем очередь: двойной клик по звезде (сеть
     // задумалась, человек ткнул ещё раз) отправлял бы два PUT и два onRated,
@@ -1227,11 +1229,12 @@ const PLAY_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8
 // Кнопка быстрого добавления в комнату (renderMovieResultCard) — тот же плюс,
 // что у #addMovieBtn в шапке комнаты.
 const PLUS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
-// «Принять»/«Отклонить» у входящей заявки в друзья (renderFriendRow) — галка и
-// крестик вместо двух текстовых кнопок: рядом с аватаром две подписи забирали
-// место у имени и логина, то есть у единственного, по чему и решают, принимать
-// заявку или нет (на узких экранах логин прямо обрезался). Смысл самих кнопок
-// держат title и aria-label, см. renderFriendRow.
+// Галка — «Принять» у входящей заявки в друзья (renderFriendRow): вместе с
+// крестиком-«Отклонить» они заменили две текстовые кнопки, которые рядом с
+// аватаром забирали место у имени и логина, то есть у единственного, по чему
+// и решают, принимать заявку или нет (на узких экранах логин обрезался).
+// Крестик с тех пор общий: он же «Снять оценку» в шкале звёзд
+// (renderStarRating). Смысл кнопок в обоих местах держат title и aria-label.
 const CHECK_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>';
 const CROSS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>';
 
@@ -1877,8 +1880,15 @@ function renderMovies() {
 
 /** Ряд из 10 звёзд — переиспользуемый компонент оценки, дёргает
     PUT/DELETE /api/movies/:kinopoiskId/rating сам. Наведение красит
-    предпросмотр от начала до звезды под курсором, клик ставит оценку,
-    повторный клик по уже закрашенной звезде снимает её (DELETE).
+    предпросмотр от начала до звезды под курсором, клик ставит оценку.
+    Снять оценку — крестик справа от ряда, и он появляется, только когда
+    оценка стоит. Раньше снятие висело на повторном клике по уже закрашенной
+    звезде: его было ниоткуда не видно, а задеть легко — ткнул в свою же
+    семёрку убедиться, что она стоит, и оценки нет. Теперь клик по звезде
+    ВСЕГДА ставит оценку, даже по той же самой.
+    В виджете «Посмотрели?» (.rw-stars) крестика нет: там спрашивают про
+    неоценённое, снимать нечего, а ряд и так впритык по ширине (см.
+    #rateWidget .star-rating в styles.css).
     onRated(newScoreOrNull) зовётся ПОСЛЕ успешного сохранения — на нём
     вызывающий код обычно перезагружает комнату (обновить среднюю оценку). */
 function renderStarRating(container, kinopoiskId, currentScore, onRated) {
@@ -1893,6 +1903,22 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
   // после клика откатывается/обновляется на реально сохранённый score.
   const scoreLabel = el("span", "star-rating-score muted");
   const paintScore = n => { scoreLabel.textContent = n ? String(n) : ""; };
+
+  // Крестик живёт отдельно от звёзд, поэтому и состояние ряда меняем одной
+  // функцией: сама оценка, закраска, цифра и видимость крестика всегда
+  // переезжают вместе.
+  const inWidget = container.classList.contains("rw-stars");
+  const clearBtn = el("button", "icon-btn xs star-rating-clear");
+  clearBtn.type = "button";
+  clearBtn.title = "Снять оценку";
+  clearBtn.setAttribute("aria-label", "Снять оценку");
+  clearBtn.innerHTML = CROSS_ICON;
+  const setScore = n => {
+    score = n;
+    paint(n);
+    paintScore(n);
+    clearBtn.hidden = !n;
+  };
   for (let i = 1; i <= 10; i++) {
     const btn = el("button", "star-btn", "★");
     btn.type = "button";
@@ -1906,13 +1932,9 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
     btn.onclick = () => {
       if (!requireAuth()) return;
       act(async () => {
-        const clear = score === i;
-        if (clear) await api(`/movies/${kinopoiskId}/rating`, { method: "DELETE" });
-        else await api(`/movies/${kinopoiskId}/rating`, { method: "PUT", body: { score: i } });
-        score = clear ? 0 : i;
-        paint(score);
-        paintScore(score);
-        if (onRated) onRated(score || null);
+        await api(`/movies/${kinopoiskId}/rating`, { method: "PUT", body: { score: i } });
+        setScore(i);
+        if (onRated) onRated(i);
         // Оценка поменялась ВНЕ виджета (модалка «Фильм», кружок на плитке,
         // вкладка «Просмотрено») — его очередь устарела, иначе он предложит
         // уже оценённый фильм с пустой шкалой и завысит «ещё N». Свою
@@ -1920,16 +1942,26 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
         // правит ровно тот фильм, который виджет сейчас и показывает, и
         // очередь он сдвинет сам. По классу, а не по id — слоёв бывает два,
         // и уникальный id им не раздать.
-        if (!container.classList.contains("rw-stars")) invalidateRateQueue();
-      }, score === i ? "Оценка снята" : "Оценка сохранена");
+        if (!inWidget) invalidateRateQueue();
+      }, "Оценка сохранена");
     };
     stars.push(btn);
     container.append(btn);
   }
   container.onmouseleave = () => { paint(score); paintScore(score); };
-  paint(score);
-  paintScore(score);
   container.append(scoreLabel);
+
+  // requireAuth тут не нужен: крестик показан, только когда оценка уже
+  // сохранена, а у анонима её быть не может — он и шкалу-то видит пустой.
+  clearBtn.onclick = () => act(async () => {
+    await api(`/movies/${kinopoiskId}/rating`, { method: "DELETE" });
+    setScore(0);
+    if (onRated) onRated(null);
+    if (!inWidget) invalidateRateQueue();
+  }, "Оценка снята");
+  if (!inWidget) container.append(clearBtn);
+
+  setScore(score);
 }
 
 /** Кружок личной оценки нижним правым углом поверх обложки на компактной
