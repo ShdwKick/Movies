@@ -254,7 +254,11 @@ module.exports = function createPoiskKino(options = {}) {
       for (const [key, value] of Object.entries(filters)) {
         if (value != null && value !== "") qs.set(key, String(value));
       }
-      if (!qs.has("type")) qs.set("type", "movie"); // без этого в выдаче попадаются сериалы/мультсериалы
+      // type НЕ подставляем: сериалы и мультсериалы в выдаче нужны наравне с
+      // фильмами (сервис про «что смотрим», а не только «какое кино»). Раньше
+      // тут стояло qs.set("type", "movie") по умолчанию — из-за него импорт по
+      // параметрам не мог завезти ни один сериал. Кому нужен только один тип,
+      // передаёт type в filters сам — пробрасывается как любой другой фильтр.
       qs.set("page", String(page || 1));
       qs.set("limit", String(limit || 250));
       qs.set("sortField", sortField || "votes.kp");
