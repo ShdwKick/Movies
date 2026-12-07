@@ -2531,6 +2531,12 @@ function openModal(backdropId) {
   // ловит общий keydown ниже (см. там) и скроллит .modal вручную.
   const modal = backdrop.querySelector(".modal");
   if (modal) {
+    // Открываем С НАЧАЛА. Узел модалки один и тот же на все открытия (тело
+    // перерисовывается, см. openMovieInfoModal), а .modal скроллится
+    // (max-height:85vh; overflow:auto) — без сброса прокрутка оставалась от
+    // прошлого раза, и карточка следующего фильма открывалась где-то в
+    // середине описания.
+    modal.scrollTop = 0;
     modal.setAttribute("tabindex", "-1");
     modal.focus({ preventScroll: true });
   }
