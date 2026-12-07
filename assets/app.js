@@ -4052,6 +4052,14 @@ function renderFriendRow(container, person, actions, opts = {}) {
   container.append(li);
 }
 
+/** Счётчик в заголовке секции — «· N». Пустая строка, а не «· 0»: секции
+    заявок при нуле скрыты целиком, а у друзей ноль и так виден по
+    #friendsListEmpty, и «· 0» рядом с ним был бы просто шумом. */
+function setFriendsCount(id, n) {
+  // Пробел перед «·» даёт сама разметка (между текстом h2 и <span>).
+  $(id).textContent = n ? `· ${n}` : "";
+}
+
 async function showFriends() {
   showOnly("friendsView");
   document.title = "Что смотрим? — друзья";
@@ -4060,8 +4068,11 @@ async function showFriends() {
 
   $("friendInviteLinkInput").value = data.inviteLink || "";
 
+  // Порядок блоков тут — ровно порядок секций на странице (см. index.html):
+  // входящие, друзья, исходящие.
   const incoming = data.incoming || [];
   $("friendsIncomingWrap").hidden = incoming.length === 0;
+  setFriendsCount("friendsIncomingCount", incoming.length);
   const incomingList = $("friendsIncomingList");
   incomingList.textContent = "";
   for (const p of incoming) {
@@ -4083,24 +4094,9 @@ async function showFriends() {
     ]);
   }
 
-  const outgoing = data.outgoing || [];
-  $("friendsOutgoingWrap").hidden = outgoing.length === 0;
-  const outgoingList = $("friendsOutgoingList");
-  outgoingList.textContent = "";
-  for (const p of outgoing) {
-    renderFriendRow(outgoingList, p, [
-      {
-        label: "Отменить", danger: true,
-        onClick: () => act(async () => {
-          await api(`/friends/${p.requestId}`, { method: "DELETE" });
-          await showFriends();
-        }, "Заявка отменена"),
-      },
-    ]);
-  }
-
   const friends = data.friends || [];
   $("friendsListEmpty").hidden = friends.length > 0;
+  setFriendsCount("friendsCount", friends.length);
   const friendsList = $("friendsList");
   friendsList.textContent = "";
   for (const p of friends) {
@@ -4117,7 +4113,35 @@ async function showFriends() {
       },
     ]);
   }
+
+  const outgoing = data.outgoing || [];
+  $("friendsOutgoingWrap").hidden = outgoing.length === 0;
+  setFriendsCount("friendsOutgoingCount", outgoing.length);
+  const outgoingList = $("friendsOutgoingList");
+  outgoingList.textContent = "";
+  for (const p of outgoing) {
+    renderFriendRow(outgoingList, p, [
+      {
+        label: "Отменить", danger: true,
+        onClick: () => act(async () => {
+          await api(`/friends/${p.requestId}`, { method: "DELETE" });
+          await showFriends();
+        }, "Заявка отменена"),
+      },
+    ]);
+  }
 }
+
+/** Панель «Добавить». Её состояние НАРОЧНО живёт отдельно от showFriends():
+    та перерисовывает только <ul> со строками, а панель — статическая
+    разметка. Иначе принятая заявка (showFriends() внутри act) схлопывала бы
+    открытую панель и стирала недобранный в поле логин. */
+function setFriendsAddPanelOpen(open) {
+  $("friendsAddPanel").hidden = !open;
+  $("friendsAddToggleBtn").setAttribute("aria-expanded", String(open));
+  if (open) $("friendAddInput").focus();
+}
+$("friendsAddToggleBtn").onclick = () => setFriendsAddPanelOpen($("friendsAddPanel").hidden);
 
 $("friendAddBtn").onclick = () => {
   // Проверка ДО act() — тот же приём, что и у requireAuth() в

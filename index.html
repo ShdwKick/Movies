@@ -465,41 +465,64 @@
      из модалки «Аккаунт» (см. accountModalFriends в app.js). -->
 <section id="friendsView" hidden>
   <a class="backlink" href="#/">← На главную</a>
-  <h1>Друзья</h1>
-
-  <h2>Добавить по логину</h2>
-  <div class="search-row">
-    <input type="text" id="friendAddInput" placeholder="Логин пользователя" maxlength="32" autocomplete="off">
-    <button class="icon-btn tonal" id="friendAddBtn" title="Отправить заявку" aria-label="Отправить заявку">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-    </button>
+  <div class="title-row">
+    <h1>Друзья</h1>
+    <div class="title-actions">
+      <!-- Добавление убрано под кнопку, а не лежит открытым сверху: раньше
+           поле «по логину» и ссылка-приглашение занимали весь первый экран,
+           и заявка, которая ждёт ответа, оказывалась четвёртой сверху. Панель,
+           а не модалка — внутри нет ни выбора, ни подтверждения, два поля
+           (см. docs/2026-12-07-redizayn-druzey-design.md). -->
+      <button class="btn tonal sm" id="friendsAddToggleBtn" type="button" aria-expanded="false" aria-controls="friendsAddPanel">+ Добавить</button>
+    </div>
   </div>
 
-  <h2>Ссылка-приглашение</h2>
-  <p class="muted">Перешедший по ней сразу становится другом — без отдельного подтверждения.</p>
-  <div class="bar">
-    <input type="text" id="friendInviteLinkInput" readonly>
-    <button class="icon-btn" id="friendInviteCopyBtn" title="Скопировать" aria-label="Скопировать">
-      <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-    </button>
-    <button class="icon-btn" id="friendInviteRegenBtn" title="Обновить ссылку" aria-label="Обновить ссылку">
-      <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>
-    </button>
+  <!-- Та же разметка, что раньше лежала открытой наверху, просто в панели и с
+       подписями-абзацами вместо <h2>: заголовки второго уровня внутри панели
+       вернули бы ту самую стену заголовков, из-за которой страницу и
+       переделывали. Состояние панели живёт в app.js и showFriends() его НЕ
+       трогает — см. setFriendsAddPanelOpen. -->
+  <div class="friends-add-panel" id="friendsAddPanel" hidden>
+    <p class="muted">Добавить по логину</p>
+    <div class="search-row">
+      <input type="text" id="friendAddInput" placeholder="Логин пользователя" maxlength="32" autocomplete="off">
+      <button class="icon-btn tonal" id="friendAddBtn" title="Отправить заявку" aria-label="Отправить заявку">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+
+    <p class="muted">Ссылка-приглашение — перешедший по ней сразу становится другом, без отдельного подтверждения.</p>
+    <div class="bar">
+      <input type="text" id="friendInviteLinkInput" readonly>
+      <button class="icon-btn" id="friendInviteCopyBtn" title="Скопировать" aria-label="Скопировать">
+        <svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+      </button>
+      <button class="icon-btn" id="friendInviteRegenBtn" title="Обновить ссылку" aria-label="Обновить ссылку">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/></svg>
+      </button>
+    </div>
   </div>
 
+  <!-- Порядок секций — по требованию внимания: сначала то, на что нужно
+       ответить, потом сами друзья, в конце исходящие (это справка, действий
+       по ним почти не бывает — отсюда и приглушённый .friends-outgoing).
+       Счётчики в заголовках заполняет showFriends: при нуле секции заявок
+       скрыты целиком, а у друзей счётчик пустой — «· 0» был бы шумом. -->
   <div id="friendsIncomingWrap" hidden>
-    <h2>Входящие заявки</h2>
+    <h2>Входящие заявки <span class="friends-count" id="friendsIncomingCount"></span></h2>
     <ul class="plain" id="friendsIncomingList"></ul>
   </div>
 
-  <div id="friendsOutgoingWrap" hidden>
-    <h2>Исходящие заявки</h2>
-    <ul class="plain" id="friendsOutgoingList"></ul>
+  <div id="friendsFriendsWrap">
+    <h2>Мои друзья <span class="friends-count" id="friendsCount"></span></h2>
+    <p class="muted" id="friendsListEmpty">Друзей пока нет — добавьте по логину или поделитесь ссылкой-приглашением: кнопка «+ Добавить» наверху.</p>
+    <ul class="plain" id="friendsList"></ul>
   </div>
 
-  <h2>Мои друзья</h2>
-  <p class="muted" id="friendsListEmpty">Друзей пока нет — отправьте заявку по логину или поделитесь ссылкой выше.</p>
-  <ul class="plain" id="friendsList"></ul>
+  <div class="friends-outgoing" id="friendsOutgoingWrap" hidden>
+    <h2>Исходящие заявки <span class="friends-count" id="friendsOutgoingCount"></span></h2>
+    <ul class="plain" id="friendsOutgoingList"></ul>
+  </div>
 </section>
 
 <!-- ===================== ОДНА КОМНАТА ===================== -->

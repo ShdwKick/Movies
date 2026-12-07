@@ -901,6 +901,30 @@ ul.plain li:last-child{border-bottom:0}
    z-index поднимает их над .friend-row-link::after — см. там. */
 .friend-actions{display:flex;align-items:center;gap:.4rem;flex:none;position:relative;z-index:1}
 
+/* Панель «+ Добавить» — две существующие формы (по логину и ссылка-
+   приглашение) под кнопкой в заголовке. Карточка, а не модалка: выбора и
+   подтверждения внутри нет, уводить ради двух полей на отдельный слой
+   незачем (см. #friendsAddPanel в index.html). */
+.friends-add-panel{
+  display:flex;flex-direction:column;gap:.2rem;margin-top:.8rem;padding:.9rem;
+  border-radius:var(--md-sys-shape-corner-m);
+  background:var(--md-sys-color-surface-container-low);
+  border:1px solid var(--md-sys-color-outline-variant);
+}
+.friends-add-panel>p{margin:0}
+.friends-add-panel .search-row{margin-top:.1rem}
+.friends-add-panel>p+p{margin-top:.7rem}
+
+/* «· N» в заголовке секции — состояние, а не часть названия, поэтому тоном
+   и весом отличается от самого заголовка. */
+.friends-count{font-weight:400;color:var(--md-sys-color-on-surface-variant)}
+
+/* Исходящие заявки — тише остальных секций: это справка («я позвал, жду»),
+   действий по ним почти не бывает, и в полную силу заголовка они бы
+   соревновались с входящими, ради которых страницу и открывают. */
+.friends-outgoing{opacity:.75}
+.friends-outgoing h2{font-size:.95rem}
+
 /* ===================== КОД ПРИГЛАШЕНИЯ ===================== */
 .code-box{
   display:flex;align-items:center;justify-content:center;gap:.6rem;flex-wrap:wrap;
