@@ -3914,7 +3914,7 @@ async function showPublicProfile(username) {
   const data = await act(() => api(`/users/${encodeURIComponent(username)}`, { optionalAuth: true }));
   if (!data) { location.hash = "#/"; return; }
   document.title = `Что смотрим? — ${data.name || data.username}`;
-  $("publicProfileAvatar").textContent = (data.name || data.username || "?")[0].toUpperCase();
+  $("publicProfileAvatar").textContent = avatarInitial(data.name, data.username);
   $("publicProfileName").textContent = data.name || data.username;
   $("publicProfileUsername").textContent = "@" + data.username;
   $("publicProfileWatchedEmpty").hidden = data.watched.length > 0;
@@ -4005,13 +4005,15 @@ function renderPublicMoviesInto(container, items, scoreOf) {
 // отличие от renderAddToMenu на публичных плитках, кнопки здесь без
 // requireAuth(): без входа сюда просто не попасть, route() уже проверила.
 
-/** Буква для аватара — ровно та же, что на публичном профиле
-    (#publicProfileAvatar, см. showPublicProfile): страницы друзей и профиля
-    должны читаться как одна система, а не как два разных кружка. Цепочка
-    падений до "?" — не паранойя: name у Auth бывает пустым (там это либо
-    display_name, либо username). */
-function friendInitial(p) {
-  return String(p.name || p.username || "?")[0].toUpperCase();
+/** Буква в кружке аватара — одна на весь сервис: и строка друга, и
+    #publicProfileAvatar берут её отсюда, иначе страницы разъехались бы по
+    мелочам. Цепочка падений до "?" — не паранойя: name у Auth бывает пустым
+    (там это либо display_name, либо username).
+    Спред, а не [0]: у строки индексация идёт по кодовым единицам UTF-16, и
+    имя, начинающееся с эмодзи («🎬 Кинофил»), давало половину суррогатной
+    пары — в кружке рисовался «тофу». Спред режет по кодовым точкам. */
+function avatarInitial(name, username) {
+  return [...String(name || username || "?")][0].toUpperCase();
 }
 
 /** Строка человека — аватар, имя с логином и правая область действий.
@@ -4029,7 +4031,7 @@ function friendInitial(p) {
     действие одно и опасное (удаление друга), см. showFriends. */
 function renderFriendRow(container, person, actions, opts = {}) {
   const li = el("li", "friend-row");
-  li.append(el("div", "avatar avatar-sm", friendInitial(person)));
+  li.append(el("div", "avatar avatar-sm", avatarInitial(person.name, person.username)));
 
   const link = el("a", "friend-row-link");
   link.href = `#/user/${encodeURIComponent(person.username)}`;

@@ -878,7 +878,9 @@ ul.plain li:last-child{border-bottom:0}
    перебиваем: у ul.plain li это space-between (имя слева, кнопки справа), а
    тут распоркой служит сама .friend-row-link (flex:1), иначе между аватаром
    и именем зияла бы дыра во всю строку. */
-.friend-row{position:relative;gap:.75rem;justify-content:flex-start}
+/* min-height держит ритм списка: у строки без второй строки (@логин
+   совпадает с именем) содержимое на 3px ниже, и список шёл лесенкой. */
+.friend-row{position:relative;gap:.75rem;justify-content:flex-start;min-height:63px}
 
 /* Блок «имя + логин». min-width:0 обязателен: без него длинное имя не
    обрезается, а расталкивает соседей, и кнопки действий уезжают за правый
