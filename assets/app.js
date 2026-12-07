@@ -2811,6 +2811,11 @@ function renderGlobalSearchResults(movies, rooms) {
   const box = $("globalSearchResults");
   box.textContent = "";
   box.hidden = false;
+  // Пока выдача на экране, поле держим раскрытым независимо от фокуса — иначе
+  // любое действие из меню «…» схлопывало бы его: меню пересобирает себя, и
+  // сфокусированная кнопка исчезает из DOM (см. .header-search в styles.css).
+  // Снимает класс closeGlobalSearch — клик снаружи, Escape, очистка поля.
+  $("globalSearchWrap").classList.add("header-search-open");
   if (!movies.length) { box.append(el("p", "muted", "Ничего не нашлось.")); return; }
   for (const mv of movies) box.append(renderSearchResultRow(mv, rooms));
 }

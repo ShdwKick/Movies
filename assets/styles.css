@@ -150,8 +150,16 @@ a{color:var(--md-sys-color-primary)}
   transition:width .2s var(--ease-std),border-color .15s;
 }
 /* Ширина в покое и по фокусу — обе подняты (были 11rem/22rem) примерно в
-   1.6 раза, попросили сделать поле в шапке заметно шире. */
-.header-search:focus-within{width:35rem;max-width:75vw;border-color:var(--md-sys-color-primary)}
+   1.6 раза, попросили сделать поле в шапке заметно шире.
+   Раскрыто, пока фокус внутри ИЛИ пока показана выдача (.header-search-open,
+   ставится в renderGlobalSearchResults, снимается в closeGlobalSearch).
+   Одного :focus-within мало: меню «…» у строки результата после действия
+   пересобирает себя (rerenderMenu в renderAddToMenu), нажатая кнопка уходит
+   из DOM, фокус падает на body — и поле схлопывалось с 35rem до 18rem прямо
+   под курсором, утаскивая за собой выдачу, которая лежит внутри него
+   (left:0/right:0). */
+.header-search:focus-within,
+.header-search.header-search-open{width:35rem;max-width:75vw;border-color:var(--md-sys-color-primary)}
 .header-search-icon{flex:none;color:var(--md-sys-color-on-surface-variant)}
 .header-search input[type="text"]{flex:1;min-width:0;border:none;background:none;padding:9px 0;font-size:14px}
 /* Узкий экран: лого+3 иконки-44px+растущее поле в один ряд не помещаются
