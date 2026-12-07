@@ -871,7 +871,7 @@ ul.plain li:last-child{border-bottom:0}
 /* Аватар — тот же .avatar, что на публичном профиле, только мельче: в строке
    списка 56px выглядели бы бейджем, а не частью строки. Своего компонента не
    заводим нарочно — так страница друзей и профиль читаются как одна система
-   (см. friendInitial в app.js). */
+   (см. avatarInitial в app.js). */
 .avatar-sm{width:40px;height:40px;font-size:17px}
 
 /* position:relative — опора для растянутой ссылки ниже. justify-content
@@ -884,24 +884,35 @@ ul.plain li:last-child{border-bottom:0}
 
 /* Блок «имя + логин». min-width:0 обязателен: без него длинное имя не
    обрезается, а расталкивает соседей, и кнопки действий уезжают за правый
-   край строки (той же природы, что и переполнение .showcase-toolbar). */
+   край строки (той же природы, что и переполнение .showcase-toolbar).
+   flex-basis именно 0, а не auto: под flex-wrap (см. медиазапрос ниже)
+   перенос считается по БАЗОВОМУ размеру, до сжатия, и длинное имя при
+   basis:auto уносило само себя на вторую строку, хотя min-width:0 разрешал
+   ему просто ужаться. */
 .friend-row-link{
-  display:flex;flex-direction:column;min-width:0;flex:1 1 auto;
+  display:flex;flex-direction:column;min-width:0;flex:1 1 0;
   color:inherit;text-decoration:none;
 }
 /* Приём «растянутая ссылка»: кликабельна вся строка, а разметка остаётся
    валидной — кнопки действий лежат РЯДОМ со ссылкой, а не внутри <a>
-   (интерактивное внутри <a> запрещено). Отсюда же требование ниже: кнопки
-   должны быть выше этого слоя, иначе он перехватит их клики. */
-.friend-row-link::after{content:"";position:absolute;inset:0}
+   (интерактивное внутри <a> запрещено). Кнопки обязаны быть ВЫШЕ этого
+   слоя, иначе он перехватит их клики; добивается этого порядок в DOM —
+   .friend-actions идёт после ссылки и позиционирована, поэтому рисуется
+   поверх. z-index:0 тут только чтобы это было видно глазами. */
+.friend-row-link::after{content:"";position:absolute;inset:0;z-index:0}
 .friend-row-link:hover .friend-row-name{text-decoration:underline}
 .friend-row-name,.friend-row-login{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .friend-row-login{font-size:12.5px}
 
 /* Кнопки действий у строки друга/заявки (Принять/Отклонить/⋯ и т.п.)
    — правая часть ul.plain li, той же гибкой строкой, что и вся li.
-   z-index поднимает их над .friend-row-link::after — см. там. */
-.friend-actions{display:flex;align-items:center;gap:.4rem;flex:none;position:relative;z-index:1}
+   НЕ ставить сюда z-index. Соблазн есть (поднять кнопки над растянутой
+   ссылкой), но z-index на position:relative заводит стекинг-контекст на
+   КАЖДУЮ строку — и открытое меню «…» (.menu, z-index:10) оказывается
+   заперто внутри своей строки: следующая строка с тем же z-index рисуется
+   поверх и забирает нижний правый угол дропдауна себе. Над ссылкой кнопки
+   и так: они позиционированы и идут в DOM после неё. */
+.friend-actions{display:flex;align-items:center;gap:.4rem;flex:none;position:relative}
 .friend-actions .menu-wrap{margin-top:0}
 
 /* Панель «+ Добавить» — две существующие формы (по логину и ссылка-
@@ -927,6 +938,18 @@ ul.plain li:last-child{border-bottom:0}
    соревновались с входящими, ради которых страницу и открывают. */
 .friends-outgoing{opacity:.75}
 .friends-outgoing h2{font-size:.95rem}
+
+/* На совсем узких экранах аватар с отступом забирает 52px, и на 320px блоку
+   имени оставалось 47 — «кто просится в друзья» прочитать уже нельзя. Там
+   кнопки уезжают на свою строку: min-height выше — это пол, а не потолок,
+   строка просто становится выше.
+   :has(.btn) — только строки с ТЕКСТОВЫМИ кнопками (заявки). У друга
+   действие одно и иконочное: «…» занимает 32px, уводить её на отдельную
+   строку значило бы удвоить высоту строки ради одной иконки. */
+@media (max-width:360px){
+  .friend-row{flex-wrap:wrap}
+  .friend-actions:has(.btn){width:100%;justify-content:flex-end}
+}
 
 /* ===================== КОД ПРИГЛАШЕНИЯ ===================== */
 .code-box{
