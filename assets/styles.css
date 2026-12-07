@@ -867,10 +867,39 @@ ul.plain{list-style:none;margin:.6rem 0;padding:0}
 ul.plain li{display:flex;justify-content:space-between;align-items:center;gap:.6rem;
   padding:.6em 0;border-bottom:1px solid var(--md-sys-color-outline-variant)}
 ul.plain li:last-child{border-bottom:0}
-/* Кнопки действий у строки друга/заявки (Принять/Отклонить/Удалить и т.п.)
-   — правая часть ul.plain li, той же гибкой строкой, что и вся li. */
-.friend-actions{display:flex;gap:.4rem;flex:none}
-.friend-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ===================== СТРОКА ЧЕЛОВЕКА (#/friends) ===================== */
+/* Аватар — тот же .avatar, что на публичном профиле, только мельче: в строке
+   списка 56px выглядели бы бейджем, а не частью строки. Своего компонента не
+   заводим нарочно — так страница друзей и профиль читаются как одна система
+   (см. friendInitial в app.js). */
+.avatar-sm{width:40px;height:40px;font-size:17px}
+
+/* position:relative — опора для растянутой ссылки ниже. justify-content
+   перебиваем: у ul.plain li это space-between (имя слева, кнопки справа), а
+   тут распоркой служит сама .friend-row-link (flex:1), иначе между аватаром
+   и именем зияла бы дыра во всю строку. */
+.friend-row{position:relative;gap:.75rem;justify-content:flex-start}
+
+/* Блок «имя + логин». min-width:0 обязателен: без него длинное имя не
+   обрезается, а расталкивает соседей, и кнопки действий уезжают за правый
+   край строки (той же природы, что и переполнение .showcase-toolbar). */
+.friend-row-link{
+  display:flex;flex-direction:column;min-width:0;flex:1 1 auto;
+  color:inherit;text-decoration:none;
+}
+/* Приём «растянутая ссылка»: кликабельна вся строка, а разметка остаётся
+   валидной — кнопки действий лежат РЯДОМ со ссылкой, а не внутри <a>
+   (интерактивное внутри <a> запрещено). Отсюда же требование ниже: кнопки
+   должны быть выше этого слоя, иначе он перехватит их клики. */
+.friend-row-link::after{content:"";position:absolute;inset:0}
+.friend-row-link:hover .friend-row-name{text-decoration:underline}
+.friend-row-name,.friend-row-login{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.friend-row-login{font-size:12.5px}
+
+/* Кнопки действий у строки друга/заявки (Принять/Отклонить/⋯ и т.п.)
+   — правая часть ul.plain li, той же гибкой строкой, что и вся li.
+   z-index поднимает их над .friend-row-link::after — см. там. */
+.friend-actions{display:flex;align-items:center;gap:.4rem;flex:none;position:relative;z-index:1}
 
 /* ===================== КОД ПРИГЛАШЕНИЯ ===================== */
 .code-box{

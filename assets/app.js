@@ -4005,19 +4005,41 @@ function renderPublicMoviesInto(container, items, scoreOf) {
 // отличие от renderAddToMenu на публичных плитках, кнопки здесь без
 // requireAuth(): без входа сюда просто не попасть, route() уже проверила.
 
-/** Имя — ссылка на публичный профиль (тот же приём, что и везде в сервисе,
-    см. friendsMarksHtml/renderPublicMoviesInto), логин отдельной строкой,
-    только если он отличается от отображаемого имени (в Auth name — либо
-    display_name, либо тот же username, тогда вторая строка не нужна). */
-function friendDisplayHtml(p) {
-  const nameLine = `<a href="#/user/${esc(p.username)}">${esc(p.name)}</a>`;
-  return p.name === p.username ? nameLine : `${nameLine}<br><span class="muted">@${esc(p.username)}</span>`;
+/** Буква для аватара — ровно та же, что на публичном профиле
+    (#publicProfileAvatar, см. showPublicProfile): страницы друзей и профиля
+    должны читаться как одна система, а не как два разных кружка. Цепочка
+    падений до "?" — не паранойя: name у Auth бывает пустым (там это либо
+    display_name, либо username). */
+function friendInitial(p) {
+  return String(p.name || p.username || "?")[0].toUpperCase();
 }
 
-function renderFriendRow(container, person, actions) {
-  const li = el("li");
-  const left = el("span", "friend-row-name");
-  left.innerHTML = friendDisplayHtml(person);
+/** Строка человека — аватар, имя с логином и правая область действий.
+    Ссылка одна на весь блок имени, а не только на само имя: по решению
+    дизайна в профиль уводит клик по ЛЮБОМУ месту строки, и делает это
+    .friend-row-link::after — псевдоэлемент, растянутый на всю .friend-row
+    (внутрь <a> кнопки положить нельзя, разметка была бы невалидной, см.
+    styles.css). Поэтому .friend-actions лежит ВЫШЕ ссылки по z-index —
+    иначе клик по «Принять» уходил бы в профиль вместо действия.
+    href ставим свойством, а не через innerHTML — поэтому тут
+    encodeURIComponent (кодирование для URL), а не esc (экранирование для
+    HTML); роутер всё равно принимает только [A-Za-z0-9_.-] (см. pubUser).
+    actions — [{label, danger, onClick}], видимые кнопки. opts.menu —
+    готовый renderCardMenu(...), встаёт после кнопок; нужен там, где
+    действие одно и опасное (удаление друга), см. showFriends. */
+function renderFriendRow(container, person, actions, opts = {}) {
+  const li = el("li", "friend-row");
+  li.append(el("div", "avatar avatar-sm", friendInitial(person)));
+
+  const link = el("a", "friend-row-link");
+  link.href = `#/user/${encodeURIComponent(person.username)}`;
+  link.append(el("span", "friend-row-name", person.name));
+  // Логин второй строкой — только если он отличается от отображаемого имени:
+  // в Auth name — либо display_name, либо тот же username, и тогда «@login»
+  // под именем был бы просто повтором.
+  if (person.name !== person.username) link.append(el("span", "friend-row-login muted", `@${person.username}`));
+  li.append(link);
+
   const right = el("span", "friend-actions");
   for (const a of actions) {
     const btn = el("button", "btn outlined sm" + (a.danger ? " danger" : ""), a.label);
@@ -4025,7 +4047,8 @@ function renderFriendRow(container, person, actions) {
     btn.onclick = a.onClick;
     right.append(btn);
   }
-  li.append(left, right);
+  if (opts.menu) right.append(opts.menu);
+  li.append(right);
   container.append(li);
 }
 
