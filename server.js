@@ -2390,6 +2390,10 @@ async function api(req, res, seg, user, query) {
     return json(res, 200, { movies: docs.map(mapMovie).map(mv => ({
       kinopoiskId: mv.kinopoiskId, title: mv.title, altTitle: mv.altTitle, year: mv.year,
       posterUrl: mv.posterUrl, kpRating: mv.kpRating, imdbRating: mv.imdbRating, genres: mv.genres,
+      // durationMin тут бесплатная: поиск у provider'а отдаёт ту же запись, что
+      // и /movie/{id} (см. mapMovie), так что чип длительности есть и у
+      // результатов поиска, а не только у уже закэшированных карточек.
+      durationMin: mv.durationMin,
     })) });
   }
 

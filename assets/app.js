@@ -1257,6 +1257,15 @@ function openAndWatch(mv) {
 
 
 
+/** Вторая строка плитки под названием: год и длительность через «·»
+    («2024 · 1 ч 42 мин»). Одной строкой, а не двумя: плитка узкая, и каждая
+    лишняя строка под названием отодвигает кнопку «Смотреть». Длительности
+    нет — остаётся только год, как было до её появления; нет и года (бывает
+    у совсем свежих записей кэша) — строки не будет вовсе. */
+function tileSubLine(mv) {
+  return [mv.year, durationText(mv.durationMin)].filter(Boolean).join(" · ");
+}
+
 /** Единая компактная карточка фильма — постер (с меню действий, бейджем в
     правом верхнем углу поверх обложки), кружок личной оценки слева от
     названия, название/год и кнопка «Смотреть» (kinopoiskCxUrl в новой
@@ -1284,6 +1293,7 @@ function renderMovieTile(mv, opts = {}) {
   const tile = el("div", "movie-tile");
   tile.setAttribute("role", "button");
   tile.tabIndex = 0;
+  const sub = tileSubLine(mv);
   tile.innerHTML = `
     <div class="movie-tile-poster-wrap">
       ${mv.posterUrl ? `<img class="movie-poster" src="${esc(mv.posterUrl)}" alt="">` : '<div class="movie-poster"></div>'}
@@ -1291,7 +1301,7 @@ function renderMovieTile(mv, opts = {}) {
     <div class="movie-tile-title-row">
       <div class="movie-tile-title-col">
         <div class="title">${esc(mv.title)}</div>
-        ${mv.year ? `<div class="muted sub">${esc(mv.year)}</div>` : ""}
+        ${sub ? `<div class="muted sub">${esc(sub)}</div>` : ""}
         ${opts.extraLine ? `<div class="muted sub">${esc(opts.extraLine)}</div>` : ""}
       </div>
     </div>`;
@@ -1616,6 +1626,18 @@ function renderRoom() {
 }
 
 // ───────────────────────── фильмы ─────────────────────────
+/** Длительность человеческим текстом: 45 → «45 мин», 102 → «1 ч 42 мин»,
+    120 → «2 ч» (без «0 мин»). null/0/отсутствие → пустая строка: у многих
+    записей в кэше длительности просто нет (и у сериалов её нет в принципе —
+    у provider'а в movieLength лежит длина фильма, у серий поле другое, см.
+    mapMovie в server.js), и тогда строка/чип не рисуется вовсе, а не «— мин». */
+function durationText(min) {
+  if (!Number.isFinite(min) || min <= 0) return "";
+  const h = Math.floor(min / 60), m = min % 60;
+  if (!h) return `${m} мин`;
+  return m ? `${h} ч ${m} мин` : `${h} ч`;
+}
+
 /** Жанры и рейтинги — раньше одна строка текста через точку, теперь чипы
     (см. .chip в styles.css): жанры отдельным чипом, каждый рейтинг своим,
     подкрашенным как .chip.rating. BH — средняя оценка внутри НАШЕГО
@@ -1627,6 +1649,10 @@ function renderRoom() {
 function movieChipsHtml(mv) {
   const chips = [];
   if (mv.genres.length) chips.push(`<span class="chip">${esc(mv.genres.join(", "))}</span>`);
+  // Длительность — между жанрами и рейтингами: это такая же «что это за
+  // фильм» справка, как жанр, но рейтинги — оценки, им правее.
+  const duration = durationText(mv.durationMin);
+  if (duration) chips.push(`<span class="chip">${esc(duration)}</span>`);
   if (mv.kpRating) chips.push(`<span class="chip rating">КП ${esc(mv.kpRating)}</span>`);
   if (mv.imdbRating) chips.push(`<span class="chip rating">IMDb ${esc(mv.imdbRating)}</span>`);
   if (mv.avgScore != null) chips.push(`<span class="chip rating">BH ${esc(mv.avgScore)}</span>`);
