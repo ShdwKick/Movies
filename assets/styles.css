@@ -498,6 +498,16 @@ select{
    выше: прижаты к правому краю, а не растянуты от левого вместе с
    остальным рядом (.row по умолчанию не задаёт justify-content). */
 .watched-controls{justify-content:flex-end}
+/* Строка «вкладки + сортировка/фильтр» на экране «Мои фильмы»: вкладки слева,
+   контролы прижаты вправо. flex-wrap обязателен — см. комментарий в разметке
+   и историю .showcase-toolbar выше: прижатый к правому краю ряд без переноса
+   переполняется ВЛЕВО, за границу, куда нельзя доскроллить.
+   .mini-seg не сжимаем (flex:none) — иначе подписи вкладок начинают рваться
+   раньше, чем перенесётся строка; контролы, наоборот, забирают остаток и при
+   нехватке места уезжают на свою строку целиком. */
+.my-movies-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.6rem;margin-top:1rem}
+.my-movies-toolbar .mini-seg{flex:none}
+.my-movies-toolbar .watched-controls{flex:1 1 auto;margin-top:0}
 #showcaseViewToggle{margin-right:auto}
 .showcase-flat-controls{display:flex;align-items:center;gap:.6rem}
 #cachedGenreChip{border:0;cursor:pointer;font:inherit}

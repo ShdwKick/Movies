@@ -314,7 +314,6 @@ const RATE_BATCH = 10;
 // запрос: «следующий заход» иначе наступал бы прямо в текущем, и человека
 // спрашивали бы про фильм, который он открыл минуту назад и ещё смотрит.
 const RATE_SESSION_START = Date.now();
-const RATE_DISMISS_KEY = "movies.rateWidgetClosed";
 
 let rateQueue = [];        // текущая порция неоценённых
 let rateBusy = false;      // действие по текущему фильму уже в полёте
@@ -335,15 +334,17 @@ let rateTotal = null;      // сколько всего неоценённых (
 let rateLoading = false;   // чтобы не слать второй GET поверх первого
 let rateShownOnce = false; // первое появление — с задержкой, дальше без неё
 
-/** sessionStorage, а не localStorage: крестик прячет виджет до перезагрузки
-    страницы, а не навсегда. Иначе один случайный клик молча и безвозвратно
-    выключал бы функцию. Обращение в try/catch — в приватном окне чтение
-    хранилища бросает (тот же приём, что и у темы выше по файлу). */
-function rateWidgetDismissed() {
-  try { return sessionStorage.getItem(RATE_DISMISS_KEY) === "1"; } catch { return false; }
-}
+// Крестик прячет виджет до перезагрузки страницы — обычная переменная модуля.
+// Здесь стоял sessionStorage, и это была ошибка: он перезагрузку ПЕРЕЖИВАЕТ
+// (а с «продолжить с того же места» переживает и перезапуск браузера, и
+// копируется в дублированную вкладку). Один случайный клик выключал виджет
+// почти насовсем, причём перезагрузка — первое, что человек пробует, — не
+// помогала. Смысл был ровно обратный: закрыть на время, а не лишиться функции
+// без возврата. Переменная делает обещание «до перезагрузки» буквальным и
+// заодно убирает try/catch, который был нужен только ради приватного окна.
+let rateDismissed = false;
 function dismissRateWidget() {
-  try { sessionStorage.setItem(RATE_DISMISS_KEY, "1"); } catch { /* приватное окно — переживём */ }
+  rateDismissed = true;
   $("rateWidget").hidden = true;
 }
 
@@ -355,7 +356,7 @@ function dismissRateWidget() {
 async function syncRateWidget() {
   const box = $("rateWidget");
   const authed = !!(auth && auth.isAuthenticated());
-  if (!authed || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
+  if (!authed || rateDismissed || !$("drawView").hidden) { box.hidden = true; return; }
   if (!rateQueue.length && !rateLoading && !rateFailed && rateTotal !== 0) await loadRateQueue();
   // Задержка только перед ПЕРВЫМ появлением за загрузку страницы: showOnly
   // зовётся на каждой смене экрана, и виджет, выезжающий заново после каждого
@@ -485,7 +486,7 @@ function buildRateLayer(mv) {
 function renderRateWidget() {
   const box = $("rateWidget");
   const mv = rateQueue[0];
-  if (!mv || rateWidgetDismissed() || !$("drawView").hidden) { box.hidden = true; return; }
+  if (!mv || rateDismissed || !$("drawView").hidden) { box.hidden = true; return; }
   box.hidden = false;
 
   const current = box.querySelector(".rw-layer:not(.rw-out)");
