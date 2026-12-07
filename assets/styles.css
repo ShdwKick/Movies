@@ -900,6 +900,7 @@ ul.plain li:last-child{border-bottom:0}
    — правая часть ul.plain li, той же гибкой строкой, что и вся li.
    z-index поднимает их над .friend-row-link::after — см. там. */
 .friend-actions{display:flex;align-items:center;gap:.4rem;flex:none;position:relative;z-index:1}
+.friend-actions .menu-wrap{margin-top:0}
 
 /* Панель «+ Добавить» — две существующие формы (по логину и ссылка-
    приглашение) под кнопкой в заголовке. Карточка, а не модалка: выбора и

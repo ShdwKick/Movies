@@ -4100,18 +4100,29 @@ async function showFriends() {
   const friendsList = $("friendsList");
   friendsList.textContent = "";
   for (const p of friends) {
-    renderFriendRow(friendsList, p, [
+    // Действие у друга одно и опасное — поэтому оно в меню «…», а не красной
+    // кнопкой в каждой строке: промахнуться по списку из десяти человек
+    // дороже, чем лишний раз кликнуть (решение дизайна). У заявок наоборот,
+    // кнопки видимые: там действие и есть смысл строки, и их два.
+    // Заголовок меню переопределяем — дефолтные «Действия с фильмом» из
+    // renderCardMenu тут были бы просто неправдой.
+    const menu = renderCardMenu([
       {
-        label: "Удалить", danger: true,
+        label: "Удалить из друзей", danger: true,
         onClick: () => {
-          if (!confirm(`Удалить ${p.name} из друзей?`)) return;
+          closeCardMenu();
+          // Имя двоеточием, а не «Удалить Аня из друзей?»: русский винительный
+          // падеж для произвольного имени не построить, а так формулировка
+          // верна для любого — хоть «Аня», хоть «pete».
+          if (!confirm(`Удалить из друзей: ${p.name}?`)) return;
           act(async () => {
             await api(`/friends/${p.friendshipId}`, { method: "DELETE" });
             await showFriends();
           }, "Удалено из друзей");
         },
       },
-    ]);
+    ], { title: "Действия" });
+    renderFriendRow(friendsList, p, [], { menu });
   }
 
   const outgoing = data.outgoing || [];
