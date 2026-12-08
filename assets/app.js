@@ -1243,6 +1243,11 @@ const CROSS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 
 // viewBox, потому что висит на верхнем крае плитки и должна читаться
 // закладкой даже в 12px ширины.
 const LIST_MARK_ICON = '<svg viewBox="0 0 12 18"><path d="M0 0h12v18l-6-4.6L0 18V0z"/></svg>';
+// Звезда шкалы оценки (renderStarRating) — рисунком, а не символом ★:
+// звёзды тянутся во всю ширину ряда, и их размер задаёт доставшаяся ширина,
+// а шрифтом размер от ширины не выразить. Залита fill'ом (не как .icon,
+// те обводкой) — см. .star-rating .star-btn svg в styles.css.
+const STAR_ICON = '<svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
 
 /** «Смотреть» открывает фильм и запоминает, что его НАЧАЛИ. Просмотр при
     этом не утверждается: открыть фильм — ещё не посмотреть его. Раньше тут
@@ -2122,9 +2127,8 @@ function renderMovies() {
     Туда приходят кликом по кружку-бейджу оценки, то есть с уже высказанным
     «хочу поменять», и замок там означал бы два клика на одно действие.
     В виджете «Посмотрели?» (.rw-stars) крестика нет: там спрашивают про
-    неоценённое, снимать нечего, а ряд и так впритык по ширине (см.
-    #rateWidget .star-rating в styles.css). Замка там тоже не бывает —
-    виджет всегда приходит с пустой шкалой.
+    неоценённое, снимать нечего. Замка там тоже не бывает — виджет всегда
+    приходит с пустой шкалой.
     onRated(newScoreOrNull) зовётся ПОСЛЕ успешного сохранения — на нём
     вызывающий код обычно перезагружает комнату (обновить среднюю оценку). */
 function renderStarRating(container, kinopoiskId, currentScore, onRated, opts) {
@@ -2192,7 +2196,8 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated, opts) {
     clearBtn.hidden = !editing || !n;
   };
   for (let i = 1; i <= 10; i++) {
-    const btn = el("button", "star-btn", "★");
+    const btn = el("button", "star-btn");
+    btn.innerHTML = STAR_ICON;
     btn.type = "button";
     btn.title = String(i);
     btn.setAttribute("aria-label", `Поставить оценку ${i} из 10`);

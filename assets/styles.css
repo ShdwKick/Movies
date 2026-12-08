@@ -420,51 +420,50 @@ select{
 .movie-detail .movie-desc{color:var(--md-sys-color-on-surface-variant)}
 .movie-detail .movie-desc.has-sep{margin-top:.6rem;padding-top:.6rem;border-top:1px solid var(--md-sys-color-outline-variant)}
 
-.star-rating{display:inline-flex;align-items:center;gap:2px}
+/* Шкала оценки — во всю ширину того места, где стоит (в модалке «Фильм» это
+   вся ширина карточки). Звёзды делят эту ширину поровну (flex:1 от нулевой
+   основы, aspect-ratio держит их квадратными), поэтому размер у них не
+   задан числом, а получается сам: чем шире место, тем крупнее звёзды, и
+   наоборот. Цифра оценки и крестик — обычные элементы того же ряда: они
+   забирают свою ширину, а звёзды делят остаток и ужимаются ровно на столько,
+   сколько у них отняли. Отсюда же и поведение на узком экране — отдельного
+   медиазапроса «ужать звёзды» тут больше нет, ряд не может не поместиться.
+   Звезда внутри — SVG (STAR_ICON), а не символ ★: размер картинки задаётся
+   в процентах от кнопки, а размер шрифта от ширины элемента не выразить.
+   86% — чтобы между соседними звёздами оставался воздух: своих полей у
+   рисунка, в отличие от глифа, нет. */
+.star-rating{display:flex;align-items:center;gap:2px;width:100%}
 .star-rating .star-btn{
   padding:0;border-radius:var(--md-sys-shape-corner-xs);background:transparent;border:0;cursor:pointer;
-  color:var(--md-sys-color-outline-variant);font-size:1.3rem;line-height:1;
-  width:1.3em;height:1.3em;display:grid;place-items:center;transition:background .15s,color .15s;
+  color:var(--md-sys-color-outline-variant);line-height:0;
+  flex:1 1 0;min-width:0;aspect-ratio:1;display:grid;place-items:center;transition:background .15s,color .15s;
 }
+.star-rating .star-btn svg{display:block;width:86%;height:86%;fill:currentColor}
 .star-rating .star-btn.filled{color:var(--flame-tip)}
 .star-rating .star-btn:hover{background:var(--md-sys-color-surface-container)}
 /* Цифра текущей/наведённой оценки справа от звёзд (см. renderStarRating) —
    постоянно видимая, не только тултип. min-width гасит дрожание ряда при
    переходе между однозначными и «10». */
-.star-rating-score{margin-left:.35rem;min-width:1.1em}
+.star-rating-score{margin-left:.35rem;min-width:1.1em;flex:none;text-align:center}
 /* Крестик «Снять оценку» в конце ряда (см. renderStarRating) — показан
-   только когда оценка стоит. Значок мельче общих 24px: рядом со звёздами в
-   1.3rem полноразмерный крест перевешивал бы сам ряд, ради которого строка
-   и существует. Цвет — дефолтный приглушённый у .icon-btn, не красный:
-   снятие оценки ничего не разрушает, её можно поставить заново в тот же
-   клик. */
-.star-rating-clear{margin-left:.15rem}
+   только когда оценка стоит. Значок мельче общих 24px: полноразмерный крест
+   перевешивал бы сам ряд, ради которого строка и существует. flex:none — и
+   у него, и у цифры оценки: ширину они забирают свою, а делят остаток и
+   ужимаются под них звёзды, а не наоборот. Цвет — дефолтный приглушённый у
+   .icon-btn, не красный: снятие оценки ничего не разрушает, её можно
+   поставить заново в тот же клик. */
+.star-rating-clear{margin-left:.15rem;flex:none}
 .star-rating-clear .icon{width:20px;height:20px}
 /* Запертый ряд — состояние «оценка уже стоит, её показывают, а не ставят»
    (см. setEditing в renderStarRating). Звёзды прозрачны для курсора: клик
    по любой из них долетает до самого ряда и значит «отпереть», а не
    «поставить вот эту», и предпросмотр наведением не мигает под рукой.
    Отрицательные margin'ы гасят собственный padding подсветки — иначе ряд
-   при отпирании дёргался бы на пару пикселей. */
-.star-rating-locked{cursor:pointer;padding:2px 5px;margin:-2px -5px;border-radius:var(--md-sys-shape-corner-s)}
+   при отпирании дёргался бы на пару пикселей. Поля только вертикальные:
+   ряд и так во всю ширину, боковой отступ ему уже не из чего взять. */
+.star-rating-locked{cursor:pointer;padding:2px 0;margin:-2px 0;border-radius:var(--md-sys-shape-corner-s)}
 .star-rating-locked .star-btn{pointer-events:none}
 .star-rating-locked:hover{background:var(--md-sys-color-surface-container)}
-/* На узком экране 10 звёзд по 1.3em (~288px) не помещаются рядом с постером
-   8rem даже в карточке шириной в весь экран — колонка .movie-info под них
-   остаётся слишком узкой (см. план задачи «звёзды не влезают на телефоне»).
-   Тут не прячем и не переносим по одной в столбик (тогда ряд оценки стал бы
-   непропорционально высоким) — просто ужимаем сами звёзды. */
-@media(max-width:30rem){
-  .star-rating{gap:1px}
-  .star-rating .star-btn{width:1em;height:1em;font-size:1rem}
-  /* Крестик ужимается вместе со звёздами — по той же причине: строка
-     оценки должна оставаться одной строкой. Селектор с .icon-btn, а не
-     голый .star-rating-clear: размер 32px задан правилом .icon-btn.xs из
-     двух классов, и правило из одного класса проиграло бы ему по
-     специфичности, в каком бы медиазапросе оно ни стояло. */
-  .star-rating-clear.icon-btn{width:28px;height:28px}
-  .star-rating-clear .icon{width:17px;height:17px}
-}
 
 /* ===================== ВИТРИНА «ИЗ БАЗЫ» (главная) =====================
    Тот же паттерн сетки, что .trip-grid в Trip/assets/styles.css — карточки
@@ -1139,15 +1138,11 @@ body.modal-open #rateWidget{display:none}
 /* Звёзды лежат на картинке, поэтому неактивный цвет свой — общий
    --md-sys-color-outline-variant на постере не виден. Активный тот же
    --flame-tip, что и везде. */
-/* Звёзды тут мельче общих. В карточке шириной 17rem под строку остаётся
-   ~243px, а десять звёзд по 1.3rem плюс счётчик занимают ~311px: .star-rating
-   не переносится (inline-flex без wrap), поэтому ряд просто вылезал за правый
-   край и срезался overflow:hidden у виджета — слева при этом всё выглядело
-   нормально, и дефект читался как «звёзды упираются в край». 0.95rem даёт
-   ~236px со счётчиком, то есть с запасом. Приём тот же, что у общего правила
-   .star-rating на узком экране ниже: ужимаем звёзды, а не прячем и не
-   переносим их по одной. */
-#rateWidget .star-rating .star-btn{color:rgba(255,255,255,.35);font-size:.95rem}
+/* Размер звёзд тут свой не нужен: ряд делит ширину .rw-body и в узкую
+   карточку виджета (17rem) укладывается сам. Раньше здесь стоял font-size:
+   .95rem — десять звёзд фиксированного размера со счётчиком не влезали и
+   срезались overflow:hidden у виджета по правому краю. */
+#rateWidget .star-rating .star-btn{color:rgba(255,255,255,.35)}
 #rateWidget .star-rating .star-btn.filled{color:var(--flame-tip)}
 #rateWidget .star-rating .star-btn:hover{background:rgba(255,255,255,.14)}
 #rateWidget .btn.outlined{border-color:rgba(255,255,255,.5);color:#fff}
