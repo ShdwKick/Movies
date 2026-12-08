@@ -601,6 +601,12 @@ const stmt = {
     SELECT mm.watched_at AS mm_watched_at, mm.score AS mm_score, mm.rated_at AS mm_rated_at,
            (SELECT AVG(score) FROM movie_marks x WHERE x.kinopoisk_id = mm.kinopoisk_id AND x.score IS NOT NULL) AS avg_score,
            (SELECT COUNT(*) FROM movie_marks x WHERE x.kinopoisk_id = mm.kinopoisk_id AND x.score IS NOT NULL) AS rating_count,
+           -- Закладка личного списка на плитке (.movie-tile-list-mark в app.js):
+           -- просмотр фильм из personal_list не вычёркивает, если его отметили
+           -- через комнату (см. POST /rooms/:id/movies/:kpId/watched), так что
+           -- тут бывает и то и другое. Коррелирует с mm.user_id — лишний
+           -- bind-параметр не нужен, тот же приём, что и у personalList ниже.
+           (SELECT 1 FROM personal_list x WHERE x.user_id = mm.user_id AND x.kinopoisk_id = mm.kinopoisk_id) AS in_my_list,
            mv.*
       FROM movie_marks mm JOIN movies mv ON mv.kinopoisk_id = mm.kinopoisk_id
      WHERE mm.user_id = ? AND mm.watched = 1
@@ -2394,6 +2400,14 @@ async function api(req, res, seg, user, query) {
       // и /movie/{id} (см. mapMovie), так что чип длительности есть и у
       // результатов поиска, а не только у уже закэшированных карточек.
       durationMin: mv.durationMin,
+      // А вот это уже наше, не provider'ово: найденный фильм может давно
+      // лежать в личном списке, и меню строки поиска (renderAddToMenu)
+      // должно предлагать «Убрать из списка», а не второй раз «В личный
+      // список» — ровно та же правка, что когда-то сделали витрине и
+      // комнате. В остальных выдачах in_my_list приезжает подзапросом, живой
+      // поиск идёт мимо нашей базы — отсюда точечный personalListHas на
+      // каждый из десяти результатов.
+      inMyList: !!stmt.personalListHas.get(user.id, mv.kinopoiskId),
     })) });
   }
 

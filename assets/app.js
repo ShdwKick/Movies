@@ -1237,6 +1237,12 @@ const PLUS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h
 // (renderStarRating). Смысл кнопок в обоих местах держат title и aria-label.
 const CHECK_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>';
 const CROSS_ICON = '<svg class="icon" viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+// Закладка «фильм в личном списке» — уголком в ЛЕВОМ верхнем углу обложки
+// (renderMovieTile). Не из общего набора .icon: те рисуются обводкой в
+// квадрате 24×24, а эта лента — сплошная заливка и вытянутая, своим
+// viewBox, потому что висит на верхнем крае плитки и должна читаться
+// закладкой даже в 12px ширины.
+const LIST_MARK_ICON = '<svg viewBox="0 0 12 18"><path d="M0 0h12v18l-6-4.6L0 18V0z"/></svg>';
 
 /** «Смотреть» открывает фильм и запоминает, что его НАЧАЛИ. Просмотр при
     этом не утверждается: открыть фильм — ещё не посмотреть его. Раньше тут
@@ -1342,6 +1348,38 @@ function renderMovieTile(mv, opts = {}) {
   };
   syncRatingBadge();
 
+  // Закладка «уже в личном списке» — ВЕРХНИМ ЛЕВЫМ углом обложки, по
+  // диагонали от кружка оценки и напротив меню «…». Не кнопка, а отметка:
+  // убрать фильм из списка по-прежнему через меню, тут нечего нажимать —
+  // отсюда span с role="img", а не icon-btn.
+  // Читается по mv.inMyList, то есть по тому же полю, по которому меню
+  // решает, предлагать «В личный список» или «Убрать из списка». Там, где
+  // бэк этого поля не отдаёт (оно undefined), закладки просто нет: соврать
+  // «не в списке» хуже, чем промолчать. Сейчас такое место одно — чужой
+  // публичный профиль (GET /api/users/:username).
+  // opts.listMark === false — для самой страницы «Мой список»
+  // (renderMyListInto): там в списке ВСЕ, и закладка на каждой плитке
+  // перестаёт что-либо различать.
+  let listMark = null;
+  const syncListMark = () => {
+    if (listMark) { listMark.remove(); listMark = null; }
+    if (opts.listMark === false || !mv.inMyList) return;
+    listMark = el("span", "movie-tile-list-mark");
+    listMark.innerHTML = LIST_MARK_ICON;
+    listMark.title = "В личном списке";
+    listMark.setAttribute("role", "img");
+    listMark.setAttribute("aria-label", listMark.title);
+    posterWrap.append(listMark);
+  };
+  syncListMark();
+  // Пункт «В личный список»/«Убрать из списка» живёт в меню, а меню собирает
+  // ВЫЗЫВАЮЩИЙ код и передаёт сюда готовым (opts.menu) — своего onChange у
+  // плитки в этой цепочке нет. Поэтому renderAddToMenu шлёт всплывающее
+  // событие, а плитка, внутри которой это меню и висит, его ловит: закладка
+  // появляется/исчезает сразу, без перезагрузки экрана, и никаких
+  // глобальных подписок, которые пришлось бы снимать.
+  tile.addEventListener("mylist-change", syncListMark);
+
   // opts.onChange — для мест, где просмотр/оценка из модалки «Фильм» может
   // изменить состав ИМЕННО этого списка (напр. «Отметить просмотренным» в
   // комнате переносит фильм из очереди в историю — см. renderMovieCard) —
@@ -1350,6 +1388,7 @@ function renderMovieTile(mv, opts = {}) {
   // syncRatingBadge() без полной перезагрузки.
   const openInfo = () => openMovieInfoModal(mv, () => {
     syncRatingBadge();
+    syncListMark();
     if (opts.onChange) opts.onChange();
   });
   tile.onclick = e => { if (!e.target.closest("button")) openInfo(); };
@@ -2257,6 +2296,20 @@ function renderAddToMenu(mv, rooms, onChange, opts = {}) {
           }, "Отмечено просмотренным");
         },
       };
+  // Плитка, внутри которой висит это меню, рисует по mv.inMyList закладку в
+  // углу обложки (.movie-tile-list-mark, см. renderMovieTile) — всплывающее
+  // событие и есть весь способ ей об этом сказать: onChange ниже
+  // необязателен и у плиток витрины не задан вовсе, а перерисовывать ради
+  // уголка целый экран незачем. В модалке «Фильм» событию некуда всплыть —
+  // там плитки нет, и это нормально: модалка зовёт onChange, а он уже
+  // дёргает syncListMark у плитки, с которой её открыли.
+  // Зовётся ДО rerenderMenu(): тот подменяет wrap новым меню
+  // (wrap.replaceWith), после чего wrap болтается вне документа, а событие
+  // из оторванного узла никуда не всплывает — закладка молча не обновлялась
+  // бы до перезагрузки экрана.
+  const notifyMyListChange = () => {
+    if (wrap) wrap.dispatchEvent(new CustomEvent("mylist-change", { bubbles: true }));
+  };
   // Тот же toggle-приём, что и у watchedItem выше — mv.inMyList (см.
   // moviePayload/markSummary на бэке) решает, какой из двух пунктов
   // показать. Раньше тут был только «В личный список» без обратного пути —
@@ -2272,6 +2325,7 @@ function renderAddToMenu(mv, rooms, onChange, opts = {}) {
             closeCardMenu();
             await api(`/my-list/${kinopoiskId}`, { method: "DELETE" });
             mv.inMyList = false;
+            notifyMyListChange();
             rerenderMenu();
             if (onChange) onChange();
           }, "Убрано из списка");
@@ -2285,6 +2339,7 @@ function renderAddToMenu(mv, rooms, onChange, opts = {}) {
             closeCardMenu();
             await api("/my-list", { method: "POST", body: { kinopoiskId } });
             mv.inMyList = true;
+            notifyMyListChange();
             rerenderMenu();
             if (onChange) onChange();
           }, "Добавлено в личный список");
@@ -4027,7 +4082,10 @@ function renderMyListInto(container, items, onChange) {
       ]);
     };
     const menu = buildMenu();
-    container.append(renderMovieTile(mv, { menu, onChange }));
+    // listMark: false — закладку личного списка тут не рисуем: страница и
+    // есть личный список, уголок на каждой плитке ничего бы не различал
+    // (см. syncListMark в renderMovieTile).
+    container.append(renderMovieTile(mv, { menu, onChange, listMark: false }));
   }
 }
 
