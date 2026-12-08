@@ -126,6 +126,21 @@ db.exec(`
     kp_rating         REAL,
     imdb_rating       REAL,
     duration_min      INTEGER,
+    -- Сериальное хозяйство. type — слово provider'а как есть (movie,
+    -- tv-series, cartoon, animated-series, anime, tv-show), русские подписи
+    -- живут на фронте (MOVIE_TYPE_LABELS в app.js): переводить то, что потом
+    -- ещё и фильтровать по тому же значению, на уровне базы — лишний слой.
+    -- is_series отдельно от type не из лени: аниме бывает и полным метром, и
+    -- сериалом, по одному type этого не понять.
+    is_series         INTEGER,
+    type              TEXT,
+    series_length     INTEGER,            -- средняя длина ОДНОЙ серии
+    total_series_length INTEGER,          -- суммарная длина всех серий
+    seasons_info      TEXT NOT NULL DEFAULT '[]',  -- JSON [{number, episodesCount}]
+    -- Какого «поколения» поля в этой строке (см. MOVIE_FIELDS_VERSION ниже):
+    -- строки, закэшированные до появления сериальных полей, отличаются от
+    -- тех, где provider честно ответил «сезонов нет», только этим числом.
+    fields_version    INTEGER NOT NULL DEFAULT 0,
     premiere_date     TEXT,
     description       TEXT,
     genres            TEXT NOT NULL DEFAULT '[]',  -- JSON-массив строк — список внутри
@@ -350,6 +365,15 @@ for (const sql of [
   "ALTER TABLE room_movies ADD COLUMN watched_by TEXT",
   "ALTER TABLE movie_marks ADD COLUMN started_at INTEGER",
   "ALTER TABLE movie_marks ADD COLUMN postponed INTEGER NOT NULL DEFAULT 0",
+  // Сериальные поля (см. схему movies выше): в уже существующих базах их
+  // нет, и fields_version там останется 0 — то есть «эта строка про сериалы
+  // ничего не знает», пока карточку не перекачают (ensureMovieCached ниже).
+  "ALTER TABLE movies ADD COLUMN is_series INTEGER",
+  "ALTER TABLE movies ADD COLUMN type TEXT",
+  "ALTER TABLE movies ADD COLUMN series_length INTEGER",
+  "ALTER TABLE movies ADD COLUMN total_series_length INTEGER",
+  "ALTER TABLE movies ADD COLUMN seasons_info TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE movies ADD COLUMN fields_version INTEGER NOT NULL DEFAULT 0",
 ]) {
   try { db.exec(sql); } catch { /* уже есть */ }
 }
@@ -509,14 +533,18 @@ const stmt = {
   // же фильм, найденный заново через /refresh, просто перезаписывает поля.
   upsertMovie: db.prepare(`
     INSERT INTO movies (kinopoisk_id, imdb_id, tmdb_id, title, alt_title, year, poster_url,
-                         kp_rating, imdb_rating, duration_min, premiere_date, description,
+                         kp_rating, imdb_rating, duration_min, is_series, type, series_length,
+                         total_series_length, seasons_info, fields_version, premiere_date, description,
                          genres, countries, director, actors, cached_at, detail_cached_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(kinopoisk_id) DO UPDATE SET
       imdb_id = excluded.imdb_id, tmdb_id = excluded.tmdb_id, title = excluded.title,
       alt_title = excluded.alt_title, year = excluded.year, poster_url = excluded.poster_url,
       kp_rating = excluded.kp_rating, imdb_rating = excluded.imdb_rating,
-      duration_min = excluded.duration_min, premiere_date = excluded.premiere_date,
+      duration_min = excluded.duration_min, is_series = excluded.is_series, type = excluded.type,
+      series_length = excluded.series_length, total_series_length = excluded.total_series_length,
+      seasons_info = excluded.seasons_info, fields_version = excluded.fields_version,
+      premiere_date = excluded.premiere_date,
       description = excluded.description, genres = excluded.genres, countries = excluded.countries,
       director = excluded.director, actors = excluded.actors,
       cached_at = excluded.cached_at, detail_cached_at = excluded.detail_cached_at`),
@@ -905,6 +933,17 @@ function roomPayload(room, me, userId) {
  * профессий ("режиссёры"/"актёры"), которые к тому же не всегда стоят в
  * ожидаемом падеже/числе.
  */
+// Поколение набора полей, которые мы снимаем с ответа provider'а. Растёт,
+// когда начинаем читать то, чего раньше не читали (сейчас — сериальное:
+// is_series/type/seasons_info и компания). Строка в кэше со СТАРЫМ числом
+// формально «готова» (detail_cached_at стоит), но новых полей в ней нет и
+// взяться им неоткуда — отсюда проверка в ensureMovieCached: такую карточку
+// перекачиваем, как будто деталей не было вовсе. Массовой перезакачки
+// библиотеки при этом НЕ запускаем: квота у provider'а суточная, а строки
+// подтягиваются сами, по мере того как фильм добавляют в комнату/список или
+// он доезжает очередью деталей (drainMovieDetailQueue).
+const MOVIE_FIELDS_VERSION = 1;
+
 function mapMovie(raw) {
   const persons = Array.isArray(raw.persons) ? raw.persons : [];
   const director = persons
@@ -930,6 +969,21 @@ function mapMovie(raw) {
     kpRating: Number.isFinite(raw.rating?.kp) ? raw.rating.kp : null,
     imdbRating: Number.isFinite(raw.rating?.imdb) ? raw.rating.imdb : null,
     durationMin: Number.isFinite(raw.movieLength) ? raw.movieLength : null,
+    // Сериальное: movieLength выше — длина ПОЛНОГО метра и у сериалов пуста,
+    // отсюда отдельные seriesLength (средняя серия) и totalSeriesLength (всё
+    // вместе). seasonsInfo — [{number, episodesCount}]; отдельного «всего
+    // серий» provider не отдаёт вовсе, сумму считает фронт (см.
+    // episodesTotal в app.js). Чистим массив тут, а не при чтении: в базу
+    // лучше класть уже разобранное, иначе каждый читатель будет гадать,
+    // что там могло прийти.
+    isSeries: typeof raw.isSeries === "boolean" ? raw.isSeries : null,
+    type: raw.type || null,
+    seriesLength: Number.isFinite(raw.seriesLength) ? raw.seriesLength : null,
+    totalSeriesLength: Number.isFinite(raw.totalSeriesLength) ? raw.totalSeriesLength : null,
+    seasons: (Array.isArray(raw.seasonsInfo) ? raw.seasonsInfo : [])
+      .filter(s => Number.isFinite(s?.number))
+      .map(s => ({ number: s.number, episodesCount: Number.isFinite(s.episodesCount) ? s.episodesCount : null }))
+      .sort((a, b) => a.number - b.number),
     premiereDate: premiereDate ? String(premiereDate).slice(0, 10) : null,
     description: raw.description || raw.shortDescription || null,
     genres: (raw.genres || []).map(g => g.name).filter(Boolean),
@@ -944,7 +998,10 @@ function upsertMovie(mapped) {
   const ts = now();
   stmt.upsertMovie.run(
     mapped.kinopoiskId, mapped.imdbId, mapped.tmdbId, mapped.title, mapped.altTitle, mapped.year,
-    mapped.posterUrl, mapped.kpRating, mapped.imdbRating, mapped.durationMin, mapped.premiereDate,
+    mapped.posterUrl, mapped.kpRating, mapped.imdbRating, mapped.durationMin,
+    mapped.isSeries == null ? null : (mapped.isSeries ? 1 : 0), mapped.type,
+    mapped.seriesLength, mapped.totalSeriesLength, JSON.stringify(mapped.seasons),
+    MOVIE_FIELDS_VERSION, mapped.premiereDate,
     mapped.description, JSON.stringify(mapped.genres), JSON.stringify(mapped.countries),
     mapped.director, JSON.stringify(mapped.actors), ts, ts
   );
@@ -970,7 +1027,7 @@ function movieUsage(kpId) {
  */
 async function ensureMovieCached(kpId) {
   let movie = stmt.movieByKpId.get(kpId);
-  if (!movie || !movie.detail_cached_at) {
+  if (!movie || !movie.detail_cached_at || (movie.fields_version || 0) < MOVIE_FIELDS_VERSION) {
     const raw = await poiskkino.getById(kpId);
     movie = upsertMovie(mapMovie(raw));
   }
@@ -990,6 +1047,23 @@ function moviePayload(row) {
     kpRating: row.kp_rating,
     imdbRating: row.imdb_rating,
     durationMin: row.duration_min,
+    // Сериальное (см. mapMovie/схему movies). seasons — уже разобранный
+    // массив [{number, episodesCount}], как genres/actors рядом; число
+    // сезонов это его длина, число серий — сумма, отдельных полей под них
+    // нет ни у provider'а, ни у нас. У карточек, закэшированных до
+    // появления этих полей (fields_version = 0), тут пусто — так и
+    // задумано, фронт в этом случае просто не рисует ни тип, ни серии.
+    isSeries: row.is_series == null ? null : !!row.is_series,
+    type: row.type || null,
+    seriesLength: row.series_length,
+    totalSeriesLength: row.total_series_length,
+    seasons: JSON.parse(row.seasons_info || "[]"),
+    // «Про сериальность этой карточки мы спрашивали provider'а» — не то же
+    // самое, что «isSeries = false»: у строк, закэшированных до появления
+    // этих полей, пусто и там и там. Фронт по этому флагу решает, сходить
+    // ли разок за карточкой заново (см. openMovieInfoModal в app.js), а не
+    // молча показывать фильм без типа и серий.
+    seriesKnown: (row.fields_version || 0) >= MOVIE_FIELDS_VERSION,
     premiereDate: row.premiere_date,
     description: row.description,
     genres: JSON.parse(row.genres || "[]"),
@@ -2599,7 +2673,15 @@ async function api(req, res, seg, user, query) {
     if (!Number.isFinite(kpId) || kpId <= 0) return json(res, 400, { error: "bad kinopoiskId" });
     let movie;
     try { movie = await ensureMovieCached(kpId); }
-    catch (e) { return poiskkinoError(res, e); }
+    catch (e) {
+      // Карточка уже лежит в кэше, а к provider'у шли только ДОБРАТЬ поля,
+      // которых в ней нет (сериальные — см. MOVIE_FIELDS_VERSION выше): у
+      // него кончилась квота, он лежит или ключ вовсе не задан — не повод
+      // не показывать фильм. Отдаём, что есть; seriesKnown в ответе
+      // останется false, и фронт попробует ещё раз в другой раз.
+      movie = stmt.movieByKpId.get(kpId);
+      if (!movie) return poiskkinoError(res, e);
+    }
     // Ответ — moviePayload() как есть, без обёртки {movie: ...}: фронт
     // (openMovieInfoModal) делает Object.assign(mv, data) прямо поверх
     // объекта результата поиска — обёртка потребовала бы data.movie и

@@ -1445,6 +1445,7 @@ function renderMovieInfoModal(mv, rooms, onChange, friendsMarks) {
       <div class="chip-row">${movieChipsHtml(mv)}</div>
     </div>
     <div class="movie-info-kpid muted">ID Кинопоиска: <button type="button" class="pager-page-num" id="movieInfoKpIdBtn">${esc(mv.kinopoiskId)}</button></div>
+    ${seasonsBlockHtml(mv)}
     <div class="movie-info-rating">
       <div data-act="myRating"></div>
     </div>
@@ -1491,6 +1492,15 @@ function renderMovieInfoModal(mv, rooms, onChange, friendsMarks) {
   // больше FRIENDS_MARKS_INLINE_LIMIT (см. там).
   const moreFriendsBtn = body.querySelector('[data-act="friendsMarksMoreBtn"]');
   if (moreFriendsBtn) moreFriendsBtn.onclick = () => openFriendsMarksModal(friendsMarks);
+  // Сезоны — тоже может не быть (фильм, см. seasonsBlockHtml). Состояние
+  // держит сам aria-expanded, отдельного флага не заводим: он и так обязан
+  // быть верным для скринридера, а hidden у списка выводится из него.
+  const seasonsBtn = body.querySelector('[data-act="seasonsToggle"]');
+  if (seasonsBtn) seasonsBtn.onclick = () => {
+    const open = seasonsBtn.getAttribute("aria-expanded") === "true";
+    seasonsBtn.setAttribute("aria-expanded", String(!open));
+    body.querySelector(".movie-info-seasons-list").hidden = open;
+  };
 }
 
 /** Копирует ссылку вида .../#/movie/:id в буфер — тот же путь, что открывает
@@ -1524,7 +1534,15 @@ function copyKinopoiskId(kinopoiskId) {
     каждом открытии (могли создать комнату в другой вкладке). */
 async function openMovieInfoModal(mv, onChange) {
   const hasSomething = mv.director || (mv.actors && mv.actors.length) || mv.description;
-  if (!hasSomething && !mv.__detailsLoaded) {
+  // seriesKnown === false — карточка лежит в кэше с тех пор, когда мы ещё не
+  // читали у provider'а тип и сезоны (см. MOVIE_FIELDS_VERSION в server.js).
+  // Такую дотягиваем тем же GET /movies/:id: он сам сходит за ней заново и
+  // перезапишет строку, после чего флаг станет true и сюда мы больше не
+  // попадём. Это стоит одного запроса к provider'у на фильм, который
+  // пользователь ОТКРЫЛ, — массовую перезакачку библиотеки ради типа
+  // устраивать не за что, суточная квота у неё одна на всех.
+  const needSeries = mv.seriesKnown === false;
+  if ((!hasSomething || needSeries) && !mv.__detailsLoaded) {
     const data = await act(() => api(`/movies/${mv.kinopoiskId}`, { optionalAuth: true }));
     if (!data) return;
     Object.assign(mv, data);
@@ -1686,6 +1704,40 @@ function durationText(min) {
   return m ? `${h} ч ${m} мин` : `${h} ч`;
 }
 
+/** Тип тайтла. В базе лежит слово provider'а как есть (movies.type, см.
+    mapMovie на бэке) — подписи живут тут, рядом с остальным текстом
+    интерфейса. Незнакомое слово (provider заведёт новый тип) превращается в
+    пустую строку, и чип просто не рисуется: лучше без подписи, чем
+    «animated-series» в лицо. Пусто и у карточек, закэшированных до того,
+    как мы начали читать это поле (seriesKnown: false на бэке). */
+const MOVIE_TYPE_LABELS = {
+  "movie": "Фильм",
+  "tv-series": "Сериал",
+  "cartoon": "Мультфильм",
+  "animated-series": "Мультсериал",
+  "anime": "Аниме",
+  "tv-show": "ТВ-шоу",
+};
+function movieTypeText(mv) {
+  return MOVIE_TYPE_LABELS[mv.type] || "";
+}
+
+/** Сезоны — массив [{number, episodesCount}] как его отдал provider (см.
+    seasons в moviePayload). Отдельного «всего серий» у него нет, поэтому
+    сумму считаем сами; сезон без episodesCount в сумму не врёт нулём —
+    просто не прибавляет, а в списке показывается без числа. 0 означает
+    «считать нечего» (фильм, или сериал, у которого сезоны не заполнены), и
+    вызывающий код по нему прячет и чип, и раскрывающийся список. */
+function movieSeasons(mv) {
+  return Array.isArray(mv.seasons) ? mv.seasons : [];
+}
+function episodesTotal(mv) {
+  return movieSeasons(mv).reduce((n, s) => n + (Number.isFinite(s.episodesCount) ? s.episodesCount : 0), 0);
+}
+function episodesText(n) {
+  return `${n} ${plural(n, "серия", "серии", "серий")}`;
+}
+
 /** Жанры и рейтинги — раньше одна строка текста через точку, теперь чипы
     (см. .chip в styles.css): жанры отдельным чипом, каждый рейтинг своим,
     подкрашенным как .chip.rating. BH — средняя оценка внутри НАШЕГО
@@ -1696,11 +1748,22 @@ function durationText(min) {
     moviePayload в server.js), поэтому чип условный, как и остальные. */
 function movieChipsHtml(mv) {
   const chips = [];
+  // Тип — первым: он отвечает на «что это вообще такое» раньше, чем жанр,
+  // и в одной выдаче теперь лежат фильмы, сериалы и мультсериалы вперемешку
+  // (фильтр «только фильмы» у импорта убрали, см. filterMovies в
+  // poiskkino.js), так что отличать их друг от друга надо с первого взгляда.
+  const type = movieTypeText(mv);
+  if (type) chips.push(`<span class="chip">${esc(type)}</span>`);
   if (mv.genres.length) chips.push(`<span class="chip">${esc(mv.genres.join(", "))}</span>`);
   // Длительность — между жанрами и рейтингами: это такая же «что это за
   // фильм» справка, как жанр, но рейтинги — оценки, им правее.
   const duration = durationText(mv.durationMin);
   if (duration) chips.push(`<span class="chip">${esc(duration)}</span>`);
+  // Серии — там же, где длительность, и по той же логике: это «сколько
+  // этого смотреть». У фильма чипа нет вовсе (сезонов нет), у сериала он
+  // заменяет длительность, которой у сериалов в movieLength не бывает.
+  const episodes = episodesTotal(mv);
+  if (episodes) chips.push(`<span class="chip">${esc(episodesText(episodes))}</span>`);
   if (mv.kpRating) chips.push(`<span class="chip rating">КП ${esc(mv.kpRating)}</span>`);
   if (mv.imdbRating) chips.push(`<span class="chip rating">IMDb ${esc(mv.imdbRating)}</span>`);
   if (mv.avgScore != null) chips.push(`<span class="chip rating">BH ${esc(mv.avgScore)}</span>`);
@@ -1734,6 +1797,32 @@ function friendsMarksHtml(friendsMarks) {
   // модалки под ЛЮБОЙ фильм, второй такой же id в DOM был бы ошибкой.
   const moreBtn = rest > 0 ? ` <button type="button" data-act="friendsMarksMoreBtn">ещё ${rest}</button>` : "";
   return `<div class="movie-info-friends"><span class="muted">Друзья:</span> ${parts.join(", ")}${moreBtn}</div>`;
+}
+
+/** Сезоны сериала под строкой чипов в модалке «Фильм»: свёрнутая строка
+    «N сезонов», по клику — список, по сезону на строку, с числом серий в
+    каждом. Свёрнуто по умолчанию: у длинного сериала это десяток строк, а
+    карточку открывают не ради них.
+    Больше, чем сезоны и счётчики, мы и не знаем: provider отдаёт их прямо в
+    карточке фильма (seasonsInfo, см. mapMovie на бэке), а названия и даты
+    отдельных серий — только отдельным запросом за каждый сериал, то есть
+    уже за квоту (/v1.5/season, пока не используем).
+    Пусто — когда сезонов нет (фильм) или карточка закэширована до того, как
+    мы начали читать это поле (seriesKnown: false, см. openMovieInfoModal).
+    data-act, не id — модалка одна на все фильмы, см. friendsMarksHtml. */
+function seasonsBlockHtml(mv) {
+  const seasons = movieSeasons(mv);
+  if (!seasons.length) return "";
+  const rows = seasons.map(s => {
+    const count = Number.isFinite(s.episodesCount) ? `<span class="muted">${esc(episodesText(s.episodesCount))}</span>` : "";
+    return `<li><span>Сезон ${esc(s.number)}</span>${count}</li>`;
+  });
+  const title = `${seasons.length} ${plural(seasons.length, "сезон", "сезона", "сезонов")}`;
+  return `
+    <div class="movie-info-seasons">
+      <button type="button" data-act="seasonsToggle" aria-expanded="false">${esc(title)}</button>
+      <ul class="movie-info-seasons-list" hidden>${rows.join("")}</ul>
+    </div>`;
 }
 
 /** Полный список — по кнопке «ещё N» (см. friendsMarksHtml выше). Отдельное

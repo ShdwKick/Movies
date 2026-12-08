@@ -742,6 +742,23 @@ input.pager-page-num-input{
    шириной ~440px не помещались), а смысл её несут tooltip и aria-label
    самого ряда — см. setEditing в renderStarRating. */
 .movie-info-rating{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-top:.8rem}
+/* Сезоны сериала (seasonsBlockHtml в app.js) — свёрнутая строка «N сезонов»
+   сразу под чипами, список по клику. Кнопка выглядит ссылкой, как «ещё N» у
+   друзей ниже: это часть справки о фильме, а не отдельный элемент
+   управления, ради которого стоит рисовать кнопку. Треугольник — ::after у
+   самой кнопки, а не иконка: один символ, который только и делает, что
+   поворачивается, не стоит ни SVG, ни лишнего узла. */
+.movie-info-seasons{margin-top:.5rem;font-size:13px}
+.movie-info-seasons > button{
+  background:none;border:0;padding:0;font:inherit;font-size:13px;
+  color:var(--md-sys-color-primary);cursor:pointer;display:inline-flex;align-items:center;gap:.3rem;
+}
+.movie-info-seasons > button::after{content:"▾";display:inline-block;transition:transform .15s var(--ease-std)}
+.movie-info-seasons > button[aria-expanded="true"]::after{transform:rotate(180deg)}
+.movie-info-seasons-list{list-style:none;margin:.4rem 0 0;padding:0;display:flex;flex-direction:column;gap:.25rem}
+/* Сезон слева, число серий справа — по той же схеме, что строка названия и
+   чипов над постером: взгляд идёт по левому краю, счётчики не мешают. */
+.movie-info-seasons-list li{display:flex;justify-content:space-between;gap:.6rem;color:var(--md-sys-color-on-surface-variant)}
 /* Друзья, оценившие/посмотревшие этот фильм (см. friendsMarksHtml в app.js)
    — обычная строка текста под шкалой оценки, без своих чипов: список может
    быть длинным (много друзей), чипами на всех места не напасёшься. */
