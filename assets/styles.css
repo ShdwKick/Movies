@@ -440,6 +440,15 @@ select{
    клик. */
 .star-rating-clear{margin-left:.15rem}
 .star-rating-clear .icon{width:20px;height:20px}
+/* Запертый ряд — состояние «оценка уже стоит, её показывают, а не ставят»
+   (см. setEditing в renderStarRating). Звёзды прозрачны для курсора: клик
+   по любой из них долетает до самого ряда и значит «отпереть», а не
+   «поставить вот эту», и предпросмотр наведением не мигает под рукой.
+   Отрицательные margin'ы гасят собственный padding подсветки — иначе ряд
+   при отпирании дёргался бы на пару пикселей. */
+.star-rating-locked{cursor:pointer;padding:2px 5px;margin:-2px -5px;border-radius:var(--md-sys-shape-corner-s)}
+.star-rating-locked .star-btn{pointer-events:none}
+.star-rating-locked:hover{background:var(--md-sys-color-surface-container)}
 /* На узком экране 10 звёзд по 1.3em (~288px) не помещаются рядом с постером
    8rem даже в карточке шириной в весь экран — колонка .movie-info под них
    остаётся слишком узкой (см. план задачи «звёзды не влезают на телефоне»).
@@ -713,10 +722,14 @@ input.pager-page-num-input{
 .movie-info-caption .title{font-weight:650;font-size:16px}
 .movie-info-caption .chip-row{justify-content:flex-end;margin-top:0}
 .movie-info-kpid{margin-top:.3rem}
-/* «Ваша оценка» в модалке «Фильм» — обычная шкала из 10 звёзд
+/* Личная оценка в модалке «Фильм» — обычная шкала из 10 звёзд
    (renderStarRating), та же самая, что и в маленьком окошке «Оценка»
    (renderRatingBadge/openRateModal) для компактной карточки — тут просто
-   встроена прямо в модалку, для неё есть место. */
+   встроена прямо в модалку, для неё есть место. Подписи «Ваша оценка»
+   рядом больше нет: на средних ширинах она переносила ряд звёзд на вторую
+   строку (сама подпись плюс десять звёзд плюс цифра плюс крестик в модалке
+   шириной ~440px не помещались), а смысл её несут tooltip и aria-label
+   самого ряда — см. setEditing в renderStarRating. */
 .movie-info-rating{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;margin-top:.8rem}
 /* Друзья, оценившие/посмотревшие этот фильм (см. friendsMarksHtml в app.js)
    — обычная строка текста под шкалой оценки, без своих чипов: список может

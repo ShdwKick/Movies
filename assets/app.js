@@ -1407,7 +1407,6 @@ function renderMovieInfoModal(mv, rooms, onChange, friendsMarks) {
     </div>
     <div class="movie-info-kpid muted">ID Кинопоиска: <button type="button" class="pager-page-num" id="movieInfoKpIdBtn">${esc(mv.kinopoiskId)}</button></div>
     <div class="movie-info-rating">
-      <span class="muted">Ваша оценка</span>
       <div data-act="myRating"></div>
     </div>
     ${friendsMarksHtml(friendsMarks)}
@@ -1881,17 +1880,29 @@ function renderMovies() {
 /** Ряд из 10 звёзд — переиспользуемый компонент оценки, дёргает
     PUT/DELETE /api/movies/:kinopoiskId/rating сам. Наведение красит
     предпросмотр от начала до звезды под курсором, клик ставит оценку.
-    Снять оценку — крестик справа от ряда, и он появляется, только когда
-    оценка стоит. Раньше снятие висело на повторном клике по уже закрашенной
-    звезде: его было ниоткуда не видно, а задеть легко — ткнул в свою же
-    семёрку убедиться, что она стоит, и оценки нет. Теперь клик по звезде
-    ВСЕГДА ставит оценку, даже по той же самой.
+    Снять оценку — крестик справа от ряда.
+    Если оценка уже стоит, ряд открывается ЗАПЕРТЫМ (.star-rating-locked):
+    звёзды не ловят курсор, крестика нет, видно только саму оценку. Первый
+    клик по ряду её не меняет — он отпирает ряд, и лишь потом звёзды и
+    крестик работают. Причина: в модалке «Фильм» свою оценку чаще
+    разглядывают, чем ставят, а промах по соседней звезде молча переписывал
+    её — одним движением и без подтверждения. Раньше снятие вообще висело на
+    повторном клике по закрашенной звезде: его было ниоткуда не видно, а
+    задеть легко. Теперь клик по звезде в отпертом ряду ВСЕГДА ставит
+    оценку, даже по той же самой.
+    Запертым ряд бывает только на старте: раз пользователь его отпер, он в
+    оценку и целится, перезапирать под руками нечего — замок вернётся сам
+    при следующей отрисовке (модалку закрыли и открыли).
+    opts.startEditing — открыть ряд сразу отпертым; так зовёт openRateModal.
+    Туда приходят кликом по кружку-бейджу оценки, то есть с уже высказанным
+    «хочу поменять», и замок там означал бы два клика на одно действие.
     В виджете «Посмотрели?» (.rw-stars) крестика нет: там спрашивают про
     неоценённое, снимать нечего, а ряд и так впритык по ширине (см.
-    #rateWidget .star-rating в styles.css).
+    #rateWidget .star-rating в styles.css). Замка там тоже не бывает —
+    виджет всегда приходит с пустой шкалой.
     onRated(newScoreOrNull) зовётся ПОСЛЕ успешного сохранения — на нём
     вызывающий код обычно перезагружает комнату (обновить среднюю оценку). */
-function renderStarRating(container, kinopoiskId, currentScore, onRated) {
+function renderStarRating(container, kinopoiskId, currentScore, onRated, opts) {
   container.textContent = "";
   container.classList.add("star-rating");
   let score = currentScore || 0;
@@ -1913,18 +1924,54 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
   clearBtn.title = "Снять оценку";
   clearBtn.setAttribute("aria-label", "Снять оценку");
   clearBtn.innerHTML = CROSS_ICON;
+  // Замок — второе состояние ряда, и переключаем его тоже одной функцией:
+  // класс (он гасит pointer-events у звёзд, см. styles.css), фокус звёзд и
+  // крестик всегда переезжают вместе. Заперто — фокус и подпись забирает
+  // сам ряд: с точки зрения клавиатуры и скринридера это одна кнопка
+  // «ваша оценка N — изменить», а не десять кнопок-звёзд.
+  let editing = true;
+  // Отпирание мышью — отдельная морока. Класс замка снимается по клику, и
+  // браузер тут же, БЕЗ движения мыши, шлёт mouseenter звезде под курсором:
+  // предпросмотр нарисовал бы чужое число (ткнули в тройку, а стоит
+  // семёрка) ровно в тот момент, когда пользователь ждёт, что пока ничего
+  // не поменялось. Сама оценка при этом цела — на сервер ушло бы только
+  // нажатие по уже отпертой звезде, — но выглядит как потеря. Поэтому после
+  // отпирания предпросмотр молчит до первого настоящего движения по ряду.
+  let holdPreview = false;
+  const unhold = () => { holdPreview = false; };
+  const setEditing = on => {
+    editing = on;
+    container.classList.toggle("star-rating-locked", !on);
+    stars.forEach(b => { b.tabIndex = on ? 0 : -1; });
+    clearBtn.hidden = !on || !score;
+    if (on) {
+      // Отперто — ряд снова просто группа из десяти кнопок-звёзд. Подпись у
+      // группы остаётся: визуальной надписи «Ваша оценка» рядом со шкалой
+      // больше нет (она ломала строку, см. .movie-info-rating в styles.css),
+      // и без неё голый ряд звёзд ничем не отличался бы от рейтинга КП.
+      container.setAttribute("role", "group");
+      container.setAttribute("aria-label", "Ваша оценка");
+      container.removeAttribute("tabindex");
+      container.removeAttribute("title");
+      return;
+    }
+    container.setAttribute("role", "button");
+    container.tabIndex = 0;
+    container.title = `Ваша оценка: ${score} из 10 — изменить`;
+    container.setAttribute("aria-label", container.title);
+  };
   const setScore = n => {
     score = n;
     paint(n);
     paintScore(n);
-    clearBtn.hidden = !n;
+    clearBtn.hidden = !editing || !n;
   };
   for (let i = 1; i <= 10; i++) {
     const btn = el("button", "star-btn", "★");
     btn.type = "button";
     btn.title = String(i);
-    btn.setAttribute("aria-label", `Оценка ${i} из 10`);
-    btn.onmouseenter = () => { paint(i); paintScore(i); };
+    btn.setAttribute("aria-label", `Поставить оценку ${i} из 10`);
+    btn.onmouseenter = () => { if (!holdPreview) { paint(i); paintScore(i); } };
     btn.onfocus = () => { paint(i); paintScore(i); };
     // requireAuth() — до act(), не внутри её колбэка (см. тот же приём и
     // объяснение в renderAddToMenu) — иначе act() показала бы «Оценка
@@ -1961,7 +2008,26 @@ function renderStarRating(container, kinopoiskId, currentScore, onRated) {
   }, "Оценка снята");
   if (!inWidget) container.append(clearBtn);
 
+  // Клик по запертому ряду долетает сюда как раз потому, что звёзды в этом
+  // состоянии прозрачны для курсора; в отпертом ряду этот же обработчик
+  // ловит всплывшие клики по звёздам, но уже ничего не делает.
+  container.onclick = () => {
+    if (editing) return;
+    holdPreview = true;
+    container.addEventListener("mousemove", unhold, { once: true });
+    setEditing(true);
+  };
+  container.onkeydown = e => {
+    if (editing || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault(); // пробел на роли button иначе прокрутит страницу
+    setEditing(true);
+    // Фокус уезжает с ряда (он только что перестал быть кнопкой) на ту
+    // звезду, которая и стоит, — дальше оценка правится стрелками/табом.
+    (stars[score - 1] || stars[0]).focus();
+  };
+
   setScore(score);
+  setEditing(!score || !!(opts && opts.startEditing));
 }
 
 /** Кружок личной оценки нижним правым углом поверх обложки на компактной
@@ -2002,11 +2068,13 @@ function renderRatingBadge(kinopoiskId, score, onRated) {
     из renderRatingBadge. Тело каждый раз перерисовывается заново тем же
     renderStarRating, что и везде — «Готово» просто закрывает модалку, сама
     оценка уже сохранена на сервере кликом по звезде (see renderStarRating),
-    отдельного «сохранить» не нужно. */
+    отдельного «сохранить» не нужно. Шкала тут открывается сразу отпертой
+    (startEditing): окошко и открывают-то кликом по кружку оценки, ради того
+    чтобы её поменять или снять — замок добавил бы лишний клик ни за чем. */
 function openRateModal(kinopoiskId, currentScore, onRated) {
   const body = $("rateModalBody");
   body.textContent = "";
-  renderStarRating(body, kinopoiskId, currentScore, score => { if (onRated) onRated(score); });
+  renderStarRating(body, kinopoiskId, currentScore, score => { if (onRated) onRated(score); }, { startEditing: true });
   openModal("rateModalBackdrop");
 }
 
