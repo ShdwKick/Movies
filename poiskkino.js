@@ -34,7 +34,12 @@
  * been finalized» (см. Trip/server.js:209-213).
  */
 
-const API_BASE = "https://api.poiskkino.dev";
+// Адрес провайдера. Переопределяется переменной окружения только ради
+// локальной проверки: у разработчика ключа обычно нет вовсе, а поднять
+// заглушку, отвечающую тем же JSON, — единственный способ прогнать код,
+// который ходит в сеть, не тратя чужую суточную квоту. В бою переменную не
+// задают, и адрес остаётся этот.
+const API_BASE = process.env.POISKKINO_API_BASE || "https://api.poiskkino.dev";
 
 module.exports = function createPoiskKino(options = {}) {
   // apiKey (в единственном числе) — для обратной совместимости, если
@@ -231,6 +236,24 @@ module.exports = function createPoiskKino(options = {}) {
       qs.set("limit", String(limit || 30));
       if (next) qs.set("next", next);
       return call(`/v1.5/list?${qs.toString()}`);
+    },
+    // Сезоны и серии одного тайтла. Единственный способ узнать серии
+    // поимённо: в карточке фильма лежит только seasonsInfo — номера сезонов
+    // и сколько в каждом серий (см. mapMovie в server.js), а названия и даты
+    // выхода живут здесь. Отсюда и цена: отдельный запрос на КАЖДЫЙ сериал,
+    // та же суточная квота, что у поиска и импорта.
+    // Пагинация тут курсорная (не page, как у filterMovies): limit до 250 за
+    // раз, дальше hasNext/next — сезонов у сериала столько не бывает, но
+    // вызывающий код всё равно обязан дочитать до hasNext === false, иначе
+    // на каком-нибудь многолетнем ситкоме молча потеряет хвост.
+    // movieId у провайдера — массив строк (можно спросить сразу несколько),
+    // одиночное значение он принимает как массив из одного.
+    getSeasons: (movieId, { limit, next } = {}) => {
+      const qs = new URLSearchParams();
+      qs.set("movieId", String(movieId));
+      qs.set("limit", String(limit || 250));
+      if (next) qs.set("next", next);
+      return call(`/v1.5/season?${qs.toString()}`);
     },
     getCollection: (slug, { limit, next } = {}) => {
       const qs = new URLSearchParams();

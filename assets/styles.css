@@ -755,10 +755,29 @@ input.pager-page-num-input{
 }
 .movie-info-seasons > button::after{content:"▾";display:inline-block;transition:transform .15s var(--ease-std)}
 .movie-info-seasons > button[aria-expanded="true"]::after{transform:rotate(180deg)}
-.movie-info-seasons-list{list-style:none;margin:.4rem 0 0;padding:0;display:flex;flex-direction:column;gap:.25rem}
+.movie-info-seasons-list{margin:.4rem 0 0;display:flex;flex-direction:column;gap:.25rem}
 /* Сезон слева, число серий справа — по той же схеме, что строка названия и
-   чипов над постером: взгляд идёт по левому краю, счётчики не мешают. */
-.movie-info-seasons-list li{display:flex;justify-content:space-between;gap:.6rem;color:var(--md-sys-color-on-surface-variant)}
+   чипов над постером: взгляд идёт по левому краю, счётчики не мешают.
+   Строка сезона бывает и кнопкой (есть серии, их можно раскрыть), и простым
+   div'ом (раскрывать нечего) — поэтому обнуляем кнопочные свойства тут, а
+   не в отдельном правиле для button. */
+.movie-season-head{
+  display:flex;justify-content:space-between;align-items:center;gap:.6rem;width:100%;
+  background:none;border:0;padding:2px 0;font:inherit;text-align:left;
+  color:var(--md-sys-color-on-surface-variant);
+}
+button.movie-season-head{cursor:pointer}
+button.movie-season-head:hover{color:var(--md-sys-color-on-surface)}
+/* Серии сезона (renderSeasonsList в app.js) — своя колонка с отступом от
+   края, чтобы список читался как вложенный в сезон, а не как его
+   продолжение. Номер фиксированной ширины: названия тогда начинаются по
+   одной линии и у «1», и у «10». */
+.movie-season-episodes{list-style:none;margin:.2rem 0 .4rem;padding:0 0 0 .9rem;display:flex;flex-direction:column;gap:.2rem}
+.movie-season-episodes li{display:flex;gap:.5rem;align-items:baseline}
+.movie-season-episodes .num{min-width:1.6em;flex:none}
+.movie-season-episodes .title{flex:1;min-width:0}
+.movie-season-episodes .date{flex:none;font-size:12px}
+.movie-season-note{margin-top:.3rem}
 /* Друзья, оценившие/посмотревшие этот фильм (см. friendsMarksHtml в app.js)
    — обычная строка текста под шкалой оценки, без своих чипов: список может
    быть длинным (много друзей), чипами на всех места не напасёшься. */

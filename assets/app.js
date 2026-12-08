@@ -1496,11 +1496,29 @@ function renderMovieInfoModal(mv, rooms, onChange, friendsMarks) {
   // держит сам aria-expanded, отдельного флага не заводим: он и так обязан
   // быть верным для скринридера, а hidden у списка выводится из него.
   const seasonsBtn = body.querySelector('[data-act="seasonsToggle"]');
-  if (seasonsBtn) seasonsBtn.onclick = () => {
-    const open = seasonsBtn.getAttribute("aria-expanded") === "true";
-    seasonsBtn.setAttribute("aria-expanded", String(!open));
-    body.querySelector(".movie-info-seasons-list").hidden = open;
-  };
+  if (seasonsBtn) {
+    const box = body.querySelector(".movie-info-seasons-list");
+    renderSeasonsList(box, mv);
+    seasonsBtn.onclick = async () => {
+      const open = seasonsBtn.getAttribute("aria-expanded") === "true";
+      seasonsBtn.setAttribute("aria-expanded", String(!open));
+      box.hidden = open;
+      // Серии тянем ровно один раз и только при ПЕРВОМ раскрытии: у
+      // провайдера это отдельный запрос на каждый сериал, за ту же суточную
+      // квоту, что поиск и импорт (см. GET /movies/:id/episodes на бэке).
+      // Дальше они лежат и у него в кэше, и тут на mv — свернул, раскрыл
+      // снова, открыл карточку второй раз за сессию: сети больше нет.
+      if (open || mv.__episodes !== undefined) return;
+      renderSeasonsList(box, mv, true);
+      const data = await act(() => api(`/movies/${mv.kinopoiskId}/episodes`, { optionalAuth: true }));
+      // Не получилось (кончилась квота, провайдер лежит) — __episodes
+      // оставляем неизвестными: act() уже сказала снеком, в чём дело, а
+      // следующее раскрытие попробует снова. Записать сюда [] значило бы
+      // соврать «названий нет» и запретить повтор до перезагрузки.
+      if (data) mv.__episodes = data.episodes;
+      renderSeasonsList(box, mv);
+    };
+  }
 }
 
 /** Копирует ссылку вида .../#/movie/:id в буфер — тот же путь, что открывает
@@ -1813,16 +1831,81 @@ function friendsMarksHtml(friendsMarks) {
 function seasonsBlockHtml(mv) {
   const seasons = movieSeasons(mv);
   if (!seasons.length) return "";
-  const rows = seasons.map(s => {
-    const count = Number.isFinite(s.episodesCount) ? `<span class="muted">${esc(episodesText(s.episodesCount))}</span>` : "";
-    return `<li><span>Сезон ${esc(s.number)}</span>${count}</li>`;
-  });
   const title = `${seasons.length} ${plural(seasons.length, "сезон", "сезона", "сезонов")}`;
+  // Внутренности рисует renderSeasonsList ниже (там живые обработчики), тут
+  // только скелет: кнопка и пустая коробка под неё.
   return `
     <div class="movie-info-seasons">
       <button type="button" data-act="seasonsToggle" aria-expanded="false">${esc(title)}</button>
-      <ul class="movie-info-seasons-list" hidden>${rows.join("")}</ul>
+      <div class="movie-info-seasons-list" hidden></div>
     </div>`;
+}
+
+/** Дата выхода серии. Провайдер формат не обещает (в схеме это просто
+    строка), поэтому: распозналось как дата — показываем по-русски, нет —
+    отдаём как есть, лишь бы не «Invalid Date» в лицо. */
+function airDateText(raw) {
+  if (!raw) return "";
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? String(raw) : d.toLocaleDateString("ru");
+}
+
+/** Список сезонов внутри раскрытого блока. Сезоны известны всегда (они
+    приходят в самой карточке фильма), серии — только после похода на
+    /movies/:id/episodes, поэтому функция рисует оба состояния: без серий
+    сезон просто строка с их числом, с сериями — ещё одна раскрывашка.
+    mv.__episodes: undefined — ещё не ходили, [] — сходили, и названий нет
+    (или их не знает провайдер, или смотрит аноним — ему за ними не ходят,
+    см. обработчик на бэке). */
+function renderSeasonsList(box, mv, loading) {
+  box.textContent = "";
+  const bySeason = new Map();
+  for (const ep of (mv.__episodes || [])) {
+    if (!bySeason.has(ep.season)) bySeason.set(ep.season, []);
+    bySeason.get(ep.season).push(ep);
+  }
+  const seasons = movieSeasons(mv);
+  for (const s of seasons) {
+    const eps = bySeason.get(s.number) || [];
+    const count = Number.isFinite(s.episodesCount) ? episodesText(s.episodesCount) : "";
+    const row = el("div", "movie-season");
+    // Кнопкой строка становится, только когда есть что раскрывать —
+    // пустая кнопка-обманка хуже обычного текста.
+    const head = el(eps.length ? "button" : "div", "movie-season-head");
+    head.innerHTML = `<span>Сезон ${esc(s.number)}</span><span class="muted">${esc(count)}</span>`;
+    row.append(head);
+    if (eps.length) {
+      head.type = "button";
+      head.setAttribute("aria-expanded", "false");
+      const list = el("ol", "movie-season-episodes");
+      list.hidden = true;
+      for (const ep of eps) {
+        const li = el("li");
+        const date = airDateText(ep.airDate);
+        li.innerHTML = `
+          <span class="num muted">${esc(ep.number)}</span>
+          <span class="title">${esc(ep.title || "Без названия")}</span>
+          ${date ? `<span class="muted date">${esc(date)}</span>` : ""}`;
+        list.append(li);
+      }
+      head.onclick = () => {
+        const open = head.getAttribute("aria-expanded") === "true";
+        head.setAttribute("aria-expanded", String(!open));
+        list.hidden = open;
+      };
+      // Один сезон — раскрываем сразу: прятать единственный список за вторым
+      // кликом не за чем, ради него блок и раскрывали.
+      if (seasons.length === 1) head.onclick();
+      row.append(list);
+    }
+    box.append(row);
+  }
+  if (loading) box.append(el("div", "muted movie-season-note", "Загружаем серии…"));
+  else if (mv.__episodes && !mv.__episodes.length) {
+    box.append(el("div", "muted movie-season-note", auth.isAuthenticated()
+      ? "Названий серий у провайдера нет."
+      : "Войдите, чтобы загрузить названия серий."));
+  }
 }
 
 /** Полный список — по кнопке «ещё N» (см. friendsMarksHtml выше). Отдельное

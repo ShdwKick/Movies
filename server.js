@@ -141,6 +141,7 @@ db.exec(`
     -- строки, закэшированные до появления сериальных полей, отличаются от
     -- тех, где provider честно ответил «сезонов нет», только этим числом.
     fields_version    INTEGER NOT NULL DEFAULT 0,
+    episodes_cached_at INTEGER,          -- когда забирали серии (см. movie_episodes)
     premiere_date     TEXT,
     description       TEXT,
     genres            TEXT NOT NULL DEFAULT '[]',  -- JSON-массив строк — список внутри
@@ -277,6 +278,22 @@ db.exec(`
   -- даже если его импортировали десять разных пользователей подряд —
   -- PRIMARY KEY это и обеспечивает (повторный INSERT — no-op, см.
   -- movieDetailQueueInsert).
+  -- Серии сериала поимённо. В самой карточке фильма их нет: provider отдаёт
+  -- в ней только seasonsInfo (сезон + сколько серий), а названия и даты —
+  -- отдельным запросом на каждый тайтл (/v1.5/season, см. getSeasons в
+  -- poiskkino.js). Поэтому серии лежат отдельной таблицей и запрашиваются
+  -- лениво — когда список реально раскрыли, а не при каждом показе карточки.
+  -- Ключ (фильм, сезон, номер серии): свой id серии provider не даёт, да и
+  -- не нужен — эта тройка и есть её имя.
+  CREATE TABLE IF NOT EXISTS movie_episodes (
+    kinopoisk_id INTEGER NOT NULL REFERENCES movies(kinopoisk_id),
+    season       INTEGER NOT NULL,
+    number       INTEGER NOT NULL,
+    title        TEXT,     -- name, а если его нет — enName; пусто, если нет обоих
+    air_date     TEXT,     -- как пришло от provider'а, формат он не обещает
+    PRIMARY KEY (kinopoisk_id, season, number)
+  );
+
   CREATE TABLE IF NOT EXISTS movie_detail_queue (
     kinopoisk_id INTEGER PRIMARY KEY REFERENCES movies(kinopoisk_id),
     requested_at INTEGER NOT NULL,
@@ -374,6 +391,11 @@ for (const sql of [
   "ALTER TABLE movies ADD COLUMN total_series_length INTEGER",
   "ALTER TABLE movies ADD COLUMN seasons_info TEXT NOT NULL DEFAULT '[]'",
   "ALTER TABLE movies ADD COLUMN fields_version INTEGER NOT NULL DEFAULT 0",
+  // Когда последний раз ходили за списком серий (см. movie_episodes выше).
+  // NULL — «не ходили ни разу»; это НЕ то же самое, что «серий нет»: у
+  // сериала без строк в movie_episodes и с проставленной датой провайдер
+  // честно ответил пустотой, и дёргать его из-за этого снова незачем.
+  "ALTER TABLE movies ADD COLUMN episodes_cached_at INTEGER",
 ]) {
   try { db.exec(sql); } catch { /* уже есть */ }
 }
@@ -505,6 +527,20 @@ const stmt = {
   movieMarksCountForMovie: db.prepare("SELECT COUNT(*) AS n FROM movie_marks WHERE kinopoisk_id = ?"),
   personalListCountForMovie: db.prepare("SELECT COUNT(*) AS n FROM personal_list WHERE kinopoisk_id = ?"),
   deleteMovie: db.prepare("DELETE FROM movies WHERE kinopoisk_id = ?"),
+  // Серии (см. movie_episodes в схеме). Это наш кэш, а не чьи-то данные,
+  // поэтому в счётчики использования выше они не идут — просто удаляются
+  // вместе с фильмом, иначе DELETE FROM movies упёрся бы в их FK.
+  episodesForMovie: db.prepare(`
+    SELECT season, number, title, air_date
+      FROM movie_episodes
+     WHERE kinopoisk_id = ?
+     ORDER BY season, number`),
+  upsertEpisode: db.prepare(`
+    INSERT INTO movie_episodes (kinopoisk_id, season, number, title, air_date) VALUES (?,?,?,?,?)
+    ON CONFLICT(kinopoisk_id, season, number) DO UPDATE SET
+      title = excluded.title, air_date = excluded.air_date`),
+  deleteMovieEpisodes: db.prepare("DELETE FROM movie_episodes WHERE kinopoisk_id = ?"),
+  markEpisodesCached: db.prepare("UPDATE movies SET episodes_cached_at = ? WHERE kinopoisk_id = ?"),
   // Для импорта IMDb (см. importImdb) — фильм, уже закэшированный РАНЬШЕ
   // через poiskkino.dev (там imdb_id есть всегда), находится без сети и без
   // расхода импортной квоты. Фильмы, попавшие в кэш из скрейпа Кинопоиска
@@ -1032,6 +1068,54 @@ async function ensureMovieCached(kpId) {
     movie = upsertMovie(mapMovie(raw));
   }
   return movie;
+}
+
+// Сколько сезонов берём за один заход (максимум провайдера) и сколько
+// заходов делаем максимум. 250 сезонов не бывает ни у чего, так что второй
+// страницы в реальности не случится — но курсор дочитываем честно, а потолок
+// в 10 страниц стоит на случай, если провайдер однажды начнёт отдавать
+// курсор, который сам себя не заканчивает: лучше недосчитать хвост, чем
+// крутить цикл по его квоте до упора.
+const SEASON_PAGE_LIMIT = 250;
+const SEASON_MAX_PAGES = 10;
+
+/** Забирает у провайдера серии сериала поимённо и складывает в
+    movie_episodes. Стоит отдельного запроса на тайтл (и той же суточной
+    квоты, что поиск с импортом), поэтому зовётся ЛЕНИВО — из GET
+    /movies/:id/episodes, когда список реально раскрыли, — и ровно один раз:
+    отметка episodes_cached_at ставится ПОСЛЕДНЕЙ, так что оборванная на
+    середине запись просто перезапишется при следующей попытке (своих
+    транзакций тут нет нигде, и заводить их ради кэша незачем).
+    Пустой результат — тоже результат: у провайдера на иной сериал серий нет,
+    и отметка о походе всё равно ставится, иначе карточка дёргала бы его
+    заново при каждом раскрытии. */
+async function fetchEpisodes(kpId) {
+  const rows = [];
+  let next = null, pages = 0;
+  do {
+    const data = await poiskkino.getSeasons(kpId, { limit: SEASON_PAGE_LIMIT, next });
+    for (const season of (Array.isArray(data?.docs) ? data.docs : [])) {
+      // Номер сезона — единственное, без чего строка бессмысленна: сезон 0
+      // (спецвыпуски) при этом законен, отсюда Number.isFinite, а не просто
+      // проверка на истинность.
+      if (!Number.isFinite(season?.number)) continue;
+      for (const ep of (Array.isArray(season.episodes) ? season.episodes : [])) {
+        if (!Number.isFinite(ep?.number)) continue;
+        // name бывает пустым у неместных сериалов — тогда берём enName; если
+        // нет и его, строка останется с одним номером, это нормально.
+        rows.push([season.number, ep.number, ep.name || ep.enName || null, ep.airDate || null]);
+      }
+    }
+    next = data?.hasNext ? data.next : null;
+    pages++;
+  } while (next && pages < SEASON_MAX_PAGES);
+
+  stmt.deleteMovieEpisodes.run(kpId);
+  for (const [season, number, title, airDate] of rows) {
+    stmt.upsertEpisode.run(kpId, season, number, title, airDate);
+  }
+  stmt.markEpisodesCached.run(now(), kpId);
+  return rows.length;
 }
 
 /** Строка movies (или movies-часть join'а с room_movies) → JSON для фронта. */
@@ -2451,6 +2535,10 @@ function isPublicGetRoute(seg) {
   if (seg.length === 3 && seg[1] === "movies") return true;   // карточка одного фильма (#/movie/:id)
   if (seg.length === 2 && seg[1] === "genres") return true;
   if (seg.length === 3 && seg[1] === "users") return true;    // публичный профиль (#/user/:username)
+  // Серии сериала — по тому же правилу, что и всё выше: отдать уже лежащее у
+  // нас ничего не стоит. Сходить за ними к провайдеру аноним всё равно не
+  // может — там стоит отдельная проверка на user (см. обработчик).
+  if (seg.length === 4 && seg[1] === "movies" && seg[3] === "episodes") return true;
   return false;
 }
 
@@ -2616,6 +2704,32 @@ async function api(req, res, seg, user, query) {
     if (m !== "GET") return json(res, 405, { error: "method not allowed" });
     const friends = await fetchFriends(req);
     return json(res, 200, { movies: buildFriendsActivity(user.id, friends, FRIENDS_ACTIVITY_SHOW) });
+  }
+
+  // ── серии сериала поимённо (раскрывающийся список в карточке) ──
+  // Лениво: пока список не раскрыли, запроса нет вовсе. Дальше отдаём из
+  // movie_episodes и больше к провайдеру не ходим (episodes_cached_at), даже
+  // если он прислал пустоту — «мы спросили, у него нет» тоже ответ.
+  // Анониму — только то, что уже лежит: поход к провайдеру тратит общую
+  // суточную квоту, и запускать его без входа не за что (то же правило, что
+  // у /search, см. isPublicGetRoute).
+  if (seg.length === 4 && seg[1] === "movies" && seg[3] === "episodes") {
+    if (m !== "GET") return json(res, 405, { error: "method not allowed" });
+    const kpId = parseInt(seg[2], 10);
+    if (!Number.isFinite(kpId) || kpId <= 0) return json(res, 400, { error: "bad kinopoiskId" });
+    const movie = stmt.movieByKpId.get(kpId);
+    if (!movie) return json(res, 404, { error: "not found", message: "Фильма нет в библиотеке." });
+    let cached = !!movie.episodes_cached_at;
+    if (!cached && user) {
+      try { await fetchEpisodes(kpId); cached = true; }
+      catch (e) { return poiskkinoError(res, e); }
+    }
+    return json(res, 200, {
+      cached,
+      episodes: stmt.episodesForMovie.all(kpId).map(r => ({
+        season: r.season, number: r.number, title: r.title, airDate: r.air_date,
+      })),
+    });
   }
 
   // ── оценки/просмотры друзей у конкретного фильма (карточка «Фильм») ─
@@ -3349,6 +3463,9 @@ const server = http.createServer(async (req, res) => {
             usage,
           });
         }
+        // Серии — наш кэш этого же фильма, их уносим молча: в usage выше они
+        // не считаются (ничьей работы в них нет), но FK на movies у них есть.
+        stmt.deleteMovieEpisodes.run(kpId);
         stmt.deleteMovie.run(kpId);
         adminLog.info("Фильм удалён из библиотеки", { kinopoiskId: kpId, title: movie.title });
         return json(res, 200, { ok: true });
